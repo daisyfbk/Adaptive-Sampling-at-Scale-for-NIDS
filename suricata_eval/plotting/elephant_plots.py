@@ -10,7 +10,7 @@ import matplotlib.patches as mpatches
 import matplotlib.lines as mlines
 
 
-def parse_files(path):
+def parse_files(path, protocol):
     alerts = 0
     suricata_packets = 0
     cpu_usage_list = []
@@ -28,9 +28,26 @@ def parse_files(path):
                     packets = re.search(r'packets:\s*(\d+)', line)
                     drops = re.search(r'drops:\s*(\d+)', line)
                     if packets and drops:
-                        suricata_packets = int(packets.group(1))
                         dropped_packets = int(drops.group(1))
 
+    stats_log_path = os.path.join(path, "stats.log")
+    if os.path.exists(stats_log_path):
+        with open(stats_log_path, 'r') as f:
+                lines = f.readlines()
+                for line in reversed(lines):
+                    if f"decoder.{protocol}" in line:
+                        protocol_packets = re.search(r'(\d+)$', line)
+                        if protocol_packets:
+                            protocol_packets = int(protocol_packets.group(1))
+
+                    if f"decoder.pkts" in line:
+                        total_processed_packets = re.search(r'(\d+)$', line)
+                        if total_processed_packets:
+                            total_processed_packets = int(total_processed_packets.group(1))
+                        break
+    non_related_packets = total_processed_packets - protocol_packets
+    dropped_packets = dropped_packets - non_related_packets
+    suricata_packets = protocol_packets + dropped_packets
     trex_log_path = os.path.join(path, "trex.log")
     if os.path.exists(trex_log_path):
         with open(trex_log_path, 'r') as f:
@@ -60,7 +77,7 @@ def parse_files(path):
 
     return (packets_sent, suricata_packets, dropped_packets, alerts, cpu_usage_list)
 
-def parse_folders(input_folder):
+def parse_folders(input_folder, protocol):
     parsed_results = {}
     for cores in os.listdir(input_folder):
         cores_path = os.path.join(input_folder, cores)
@@ -97,7 +114,7 @@ def parse_folders(input_folder):
                                                                                             "alerts": [], 
                                                                                             "cpu_usage": []}
                                             for loop_folder in os.listdir(ruleset_path):
-                                                metrics = parse_files(os.path.join(ruleset_path, loop_folder))
+                                                metrics = parse_files(os.path.join(ruleset_path, loop_folder), protocol)
 
                                                 parsed_results[key][flows_value][rate_value]["packets_sent"].append(metrics[0])
                                                 parsed_results[key][flows_value][rate_value]["suricata_packets"].append(metrics[1])   
@@ -107,74 +124,15 @@ def parse_folders(input_folder):
 
     return parsed_results
 
-def plot_stacked_packets_metrics(plot_data, output_folder):
-    hatches = {"25": "+", "50": "o", "75": "//", "100": "\\\\"}
-    color_by_type = {"Dropped": "royalblue", "Not Received": "darkorange", }
-    for key in plot_data["key"].unique():
-        subset_df = plot_data[plot_data["key"] == key]
-        
-        fig, ax = plt.subplots(figsize=(12, 6))
-        
-        flows_values = sorted(subset_df["flows"].unique())
-        x = np.arange(len(flows_values))
-        width = 0.15
-        
-        for idx, rate in enumerate(sorted(subset_df["rate"].unique(), key=lambda x: int(x))):
-            rate_data = subset_df[subset_df["rate"] == rate]
-            rate_data = rate_data.sort_values("flows")
-            
-            not_received_means = []
-            not_received_stds = []
-            dropped_means = []
-            dropped_stds = []
-            
-            for _, row in rate_data.iterrows():
-                sent = row["packets_sent"]
-                received = row["suricata_packets"]
-                dropped = row["dropped_packets"]
-                
-                not_received = [(sent[i] - received[i]) / sent[i] * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
-                not_received_means.append(np.mean(not_received))
-                not_received_stds.append(np.std(not_received))
-                dropped_percent = [(dropped[i] / sent[i]) * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
-                dropped_means.append(np.mean(dropped_percent))
-                dropped_stds.append(np.std(dropped_percent))
-            x_pos = x + (idx - len(subset_df["rate"].unique())/2 + 0.5) * width
-
-            ax.bar(x_pos, not_received_means, width, yerr=not_received_stds, capsize=3, alpha=0.8, color=color_by_type["Not Received"], hatch=hatches[rate])
-            ax.bar(x_pos, dropped_means, width, bottom=not_received_means, yerr=dropped_stds, capsize=3, alpha=0.8, color=color_by_type["Dropped"], hatch=hatches[rate])
-        
-        ax.set_ylim(0, 101)
-        ax.set_xlabel("Number of Flows")
-        ax.set_ylabel("Packets (%)")
-        cores = key.split("_")[0]
-        strategy = key.split("_", 1)[1]
-        ax.set_title(f"Packets Not Received or Dropped -- {cores} Cores, {strategy.upper()}")
-        ax.set_xticks(x)
-        ax.set_xticklabels(flows_values)
-
-        color_legend_patches = [mpatches.Patch(facecolor=color) for type, color in color_by_type.items()]
-        color_legend_labels = [f"{type}" for type in color_by_type.keys()]
-        leg1 = ax.legend(bbox_to_anchor=(1,  0.79),handles=color_legend_patches, labels=color_legend_labels, loc='upper right', handleheight=1.5)
-        ax.add_artist(leg1)
-
-        hatch_legend_patches = [mpatches.Patch(facecolor="gray", hatch=hatch) for rate, hatch in hatches.items()]
-        hatch_legend_labels = [f"{rate} Gbps" for rate in hatches.keys()]
-        ax.legend(handles=hatch_legend_patches, labels=hatch_legend_labels, loc='upper right', handleheight=1.5)
-            
-        plt.tight_layout()
-        
-        if output_folder:
-            plt.savefig(os.path.join(output_folder, f"{key}_packets_metrics.png"))
-        plt.close()
-
 
 def plot_packets_not_inspected(plot_data, output_folder):    
+    plt.rcParams['font.size'] = 18
+
     flows_list = ["10", "100", "1000"]
     for key in plot_data["key"].unique():
         subset_df = plot_data[plot_data["key"] == key]
         
-        fig, ax = plt.subplots(figsize=(12, 6))
+        fig, ax = plt.subplots(figsize=(6, 6))
         rates_sorted = sorted(subset_df["rate"].unique(), key=lambda x: int(x))
         
         colors = dict(zip(flows_list, ["royalblue", "darkorange", "darkgreen"]))
@@ -202,23 +160,27 @@ def plot_packets_not_inspected(plot_data, output_folder):
                     not_inspected_means.append(np.mean(not_inspected))
                     not_inspected_stds.append(np.std(not_inspected))
             
+            ax.fill_between(range(len(rates_sorted)), 
+                           [m - s for m, s in zip(not_inspected_means, not_inspected_stds)],
+                           [m + s for m, s in zip(not_inspected_means, not_inspected_stds)],
+                           alpha=0.2, color=colors[flows])
+            
             ax.plot(rates_sorted, not_inspected_means, color=colors[flows], marker=markers[flows], markersize=8, label=flows, linestyle='-')
         
         ax.set_xlabel("Rate (Gbps)")
         ax.set_ylabel("Packets Not Inspected (%)")
-        cores = key.split("_")[0]
-        strategy = key.split("_", 1)[1]
-        ax.set_title(f"Packets Not Inspected -- {cores} Cores, {strategy.upper()}")
-        ax.legend(loc='best', handleheight=1.5)
+        ax.legend(title="Flows", loc='best', handleheight=1.5)
+        ax.set_ylim(-2, 105)
         
         plt.tight_layout()
         
         if output_folder:
-            plt.savefig(os.path.join(output_folder, f"{key}_line_packets_metrics.png"))
+            plt.savefig(os.path.join(output_folder, f"{key}_not_inspected.png"))
         plt.close()
 
 
 def plot_cpu_usage(plot_data, output_folder):
+    plt.rcParams['font.size'] = 18
     markers = {"10": "o", "100": "*", "1000": "x"}
     colors = {"25":"royalblue", "50":"darkorange", "75":"darkgreen", "100":"firebrick"}
     
@@ -246,18 +208,15 @@ def plot_cpu_usage(plot_data, output_folder):
         
         ax.set_xlabel("Monitoring Interval (s)")
         ax.set_ylabel("CPU Usage (%)")
-        cores = key.split("_")[0]
-        strategy = key.split("_", 1)[1]
-        ax.set_title(f"CPU Usage -- {cores} Cores, {strategy.upper()}")
-        ax.set_ylim(0, 101)
+        ax.set_ylim(-2, 105)
 
         markerlegend_patches = [ mlines.Line2D([], [], color='gray', marker=marker, linestyle='None', markersize=10) for flows, marker in markers.items()]
-        markerlegend_labels = [f"{flows} Flows" for flows in markers.keys()]
-        leg1 = ax.legend(bbox_to_anchor=(1, 0.79), handles=markerlegend_patches, labels=markerlegend_labels, loc='upper right', handleheight=1.5)
+        markerlegend_labels = [f"{flows}" for flows in markers.keys()]
+        leg1 = ax.legend(title="Flows", bbox_to_anchor=(1, 0.525), handles=markerlegend_patches, labels=markerlegend_labels, loc='upper right', handleheight=1.5)
         ax.add_artist(leg1)
         color_legend_patches = [mlines.Line2D([0], [0], color=color) for type, color in colors.items()]
-        color_legend_labels = [f"{rate} Gbps" for rate in colors.keys()]
-        ax.legend(handles=color_legend_patches, labels=color_legend_labels, loc='upper right', handleheight=1.5)
+        color_legend_labels = [f"{rate}" for rate in colors.keys()]
+        ax.legend(title="Rate (Gbps)", handles=color_legend_patches, labels=color_legend_labels, loc='upper right', handleheight=1.5)
         
         plt.tight_layout()
         
@@ -266,11 +225,11 @@ def plot_cpu_usage(plot_data, output_folder):
         plt.close()
 
 
-def parse_results(input_folder, output_folder):
+def parse_results(input_folder, output_folder, protocol):
     if output_folder and not os.path.exists(output_folder):
         os.makedirs(output_folder)
 
-    parsed_data = parse_folders(input_folder)
+    parsed_data = parse_folders(input_folder, protocol)
     to_df_list = []
     columns = ["key", "flows", "rate", "packets_sent", "suricata_packets", "dropped_packets", "alerts",  "cpu_usage"]
     for key, data in parsed_data.items():
@@ -279,20 +238,20 @@ def parse_results(input_folder, output_folder):
                 to_df_list.append((key, flows, rate, metrics["packets_sent"], metrics["suricata_packets"], metrics["dropped_packets"],  metrics["alerts"],  metrics["cpu_usage"]))
     plot_data = pd.DataFrame(to_df_list, columns=columns)
     plot_cpu_usage(plot_data, output_folder)
-    plot_stacked_packets_metrics(plot_data, output_folder)
     plot_packets_not_inspected(plot_data, output_folder)
 
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
-    
+    parser.add_argument('-p','--protocol', type=str, help='Protocol to analyze (udp or tcp)', required=True)
+
     args = parser.parse_args()
     
     print(f"Input folder: {args.input_folder}")
     print(f"Output folder: {args.output_folder}")
-
-    parse_results(args.input_folder, args.output_folder)
+    print(f"Protocol: {args.protocol}")
+    parse_results(args.input_folder, args.output_folder, args.protocol)
 
 if __name__ == '__main__':
     main()

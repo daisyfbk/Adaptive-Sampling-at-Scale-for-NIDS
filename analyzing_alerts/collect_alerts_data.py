@@ -83,7 +83,7 @@ def main():
         
         ax.set_xlabel("Position in Flow (packets)", fontsize=12)
         ax.set_ylabel("CDF", fontsize=12)
-        ax.set_title("CDF of Packet Position for Alert-Triggering Packets in a Flow")
+        # ax.set_title("CDF of Packet Position for Alert-Triggering Packets in a Flow")
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.legend(loc='best')
         ax.grid(True, alpha=0.3)
@@ -93,26 +93,5 @@ def main():
         fig.clear()
         print(f"Saved unified graph to {output_file}")
     
-    # Create individual CDF graphs for each subfolder
-    # for subfolder_name, packet_counts in alerts_in_flow_distribution.items():
-    #     if len(packet_counts) > 0:
-    #         sorted_counts = sorted(packet_counts)
-    #         cdf = [i / len(sorted_counts) for i in range(1, len(sorted_counts) + 1)]
-    #         fig, ax = plt.subplots()
-    #         ax.plot(sorted_counts, cdf)
-    #         ax.set_xlabel("Position in Flow (packets)")
-    #         ax.set_ylabel("CDF")
-    #         ax.set_title(f"CDF of Packet Position for Alert-Triggering Packets in a Flow")
-    #         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    #         ax.grid(True, alpha=0.3)
-            
-    #         output_file = Path(args.graphs_folder) / f"{subfolder_name}_cdf.png"
-    #         fig.savefig(output_file)
-    #         fig.clear()
-    #         print(f"Saved graph to {output_file}")
-    
-        
-    
-
 if __name__ == "__main__":
     main()

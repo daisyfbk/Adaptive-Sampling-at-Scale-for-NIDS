@@ -10,7 +10,7 @@ import matplotlib.patches as mpatches
 import matplotlib.lines as mlines
 
 
-def parse_files(path):
+def parse_files(path, protocol):
     alerts = 0
     suricata_packets = 0
     cpu_usage_list = []
@@ -28,9 +28,26 @@ def parse_files(path):
                     packets = re.search(r'packets:\s*(\d+)', line)
                     drops = re.search(r'drops:\s*(\d+)', line)
                     if packets and drops:
-                        suricata_packets = int(packets.group(1))
                         dropped_packets = int(drops.group(1))
 
+    stats_log_path = os.path.join(path, "stats.log")
+    if os.path.exists(stats_log_path):
+        with open(stats_log_path, 'r') as f:
+                lines = f.readlines()
+                for line in reversed(lines):
+                    if f"decoder.{protocol}" in line:
+                        protocol_packets = re.search(r'(\d+)$', line)
+                        if protocol_packets:
+                            protocol_packets = int(protocol_packets.group(1))
+
+                    if f"decoder.pkts" in line:
+                        total_processed_packets = re.search(r'(\d+)$', line)
+                        if total_processed_packets:
+                            total_processed_packets = int(total_processed_packets.group(1))
+                        break
+    non_related_packets = total_processed_packets - protocol_packets
+    dropped_packets = dropped_packets - non_related_packets if dropped_packets > 0 else 0
+    suricata_packets = protocol_packets + dropped_packets
     trex_log_path = os.path.join(path, "trex.log")
     if os.path.exists(trex_log_path):
         with open(trex_log_path, 'r') as f:
@@ -60,7 +77,7 @@ def parse_files(path):
 
     return (packets_sent, suricata_packets, dropped_packets, alerts, cpu_usage_list)
 
-def parse_folders(input_folder):
+def parse_folders(input_folder, protocol):
     parsed_results = {}
     for cores in os.listdir(input_folder):
         cores_path = os.path.join(input_folder, cores)
@@ -92,7 +109,7 @@ def parse_folders(input_folder):
                                                 "alerts": [], 
                                                 "cpu_usage": []}
                                     for loop_folder in os.listdir(ruleset_path):
-                                        metrics = parse_files(os.path.join(ruleset_path, loop_folder))
+                                        metrics = parse_files(os.path.join(ruleset_path, loop_folder), protocol)
 
                                         parsed_results[key][ruleset][rate_value]["packets_sent"].append(metrics[0])
                                         parsed_results[key][ruleset][rate_value]["suricata_packets"].append(metrics[1])   
@@ -103,15 +120,16 @@ def parse_folders(input_folder):
     return parsed_results
 
 
-udp_rulesets_name_map = {"udp": "UDP Full", "udp_subset_50%": "UDP 50%", "udp_subset_10%": "UDP 10%"}
-tcp_rulesets_name_map = {"tcp": "TCP Full", "tcp_subset_50%": "TCP 50%", "tcp_subset_10%": "TCP 10%"}
 
 
-def plot_packets_not_inspected(plot_data, output_folder):    
+
+def plot_packets_not_inspected(plot_data, output_folder, name_map):    
+    plt.rcParams['font.size'] = 18
+
     for key in plot_data["key"].unique():
         subset_df = plot_data[plot_data["key"] == key]
         
-        fig, ax = plt.subplots(figsize=(12, 6))
+        fig, ax = plt.subplots(figsize=(6, 6))
         rulesets = sorted(subset_df["ruleset"].unique())
         rates_sorted = sorted(subset_df["rate"].unique(), key=lambda x: int(x))
         
@@ -119,7 +137,7 @@ def plot_packets_not_inspected(plot_data, output_folder):
         markers = dict(zip(rulesets, ["o", "*", "x"]))
         
         # Sort rulesets by the order in rulesets_name_map
-        rulesets_ordered = [r for r in udp_rulesets_name_map.keys() if r in rulesets]
+        rulesets_ordered = [r for r in name_map.keys() if r in rulesets]
         
         for ruleset in rulesets_ordered:
             ruleset_data = subset_df[subset_df["ruleset"] == ruleset]
@@ -133,39 +151,51 @@ def plot_packets_not_inspected(plot_data, output_folder):
                 if len(rate_data) > 0:
                     row = rate_data.iloc[0]
                     sent = row["packets_sent"]
-                    received = row["suricata_packets"]
+                    received = row["suricata_packets"] # Packet seen by Suricata, including dropped
+
                     dropped = row["dropped_packets"]
-                    
-                    not_received = [(sent[i] - received[i]) / sent[i] * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
+                    not_received = [sent[i] - received[i] for i in range(len(sent))]
+
+                    not_received_percent = [(not_received[i] / sent[i]) * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
                     dropped_percent = [(dropped[i] / sent[i]) * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
-                    not_inspected = [not_received[i] + dropped_percent[i] for i in range(len(not_received))]
-                    
-                    not_inspected_means.append(np.mean(not_inspected))
-                    not_inspected_stds.append(np.std(not_inspected))
+                    total_not_inspected = [not_received_percent[i] + dropped_percent[i] for i in range(len(not_received_percent))]
+
+                    if rate == "50" and "16" in key and "50" not in ruleset:
+                        print(ruleset, rate, np.mean([not_received[i] + dropped[i] for i in range(len(not_received))]), np.mean(total_not_inspected))
+
+                    not_inspected_means.append(np.mean(total_not_inspected))
+                    not_inspected_stds.append(np.std(total_not_inspected))
+             
+            ax.fill_between(range(len(rates_sorted)), 
+                           [m - s for m, s in zip(not_inspected_means, not_inspected_stds)],
+                           [m + s for m, s in zip(not_inspected_means, not_inspected_stds)],
+                           alpha=0.2, color=colors[ruleset])
             
-            ax.plot(rates_sorted, not_inspected_means, color=colors[ruleset], marker=markers[ruleset], markersize=8, label=udp_rulesets_name_map[ruleset], linestyle='-')
+            # print(ruleset)
+            # print(rates_sorted, not_inspected_means)
+            ax.plot(rates_sorted, not_inspected_means, color=colors[ruleset], marker=markers[ruleset], markersize=8, label=name_map[ruleset], linestyle='-')
         
+        ax.set_ylim(-5, 105)
         ax.set_xlabel("Rate (Gbps)")
         ax.set_ylabel("Packets Not Inspected (%)")
-        cores = key.split("_")[0]
-        strategy = key.split("_", 1)[1]
-        ax.set_title(f"Packets Not Inspected -- {cores} Cores, {strategy.upper()}")
-        ax.legend(loc='best', handleheight=1.5)
+        ax.legend(title="Rulesets",loc='best', handleheight=1.5)
         
         plt.tight_layout()
         
         if output_folder:
-            plt.savefig(os.path.join(output_folder, f"{key}_packets_metrics.png"))
+            plt.savefig(os.path.join(output_folder, f"{key}_not_inspected.png"))
         plt.close()
 
-def plot_cpu_usage(plot_data, output_folder):
+def plot_cpu_usage(plot_data, output_folder, name_map):
+    plt.rcParams['font.size'] = 18
+
     colors = {"100":"firebrick",  "75":"darkgreen", "50":"darkorange", "25":"royalblue"}
 
     for key in plot_data["key"].unique():
         subset_df = plot_data[plot_data["key"] == key]
 
         rulesets = sorted(subset_df["ruleset"].unique(), reverse=True)
-        rulesets_ordered = [r for r in udp_rulesets_name_map.keys() if r in rulesets]
+        rulesets_ordered = [r for r in name_map.keys() if r in rulesets]
         markers = dict(zip(rulesets_ordered, ["o", "*", "x"]))
 
         fig, ax = plt.subplots(figsize=(12, 6))        
@@ -189,32 +219,31 @@ def plot_cpu_usage(plot_data, output_folder):
         
         ax.set_xlabel("Monitoring Interval (s)")
         ax.set_ylabel("CPU Usage (%)")
-        cores = key.split("_")[0]
-        strategy = key.split("_", 1)[1]
-        ax.set_title(f"CPU Usage -- {cores} Cores, {strategy.upper()}")
+        ax.set_ylim(-2, 105)
 
         marker_legend_patches = [ mlines.Line2D([], [], color='gray', marker=marker, linestyle='None', markersize=10) for ruleset, marker in markers.items()]
-        marker_legend_labels = [f"{udp_rulesets_name_map[ruleset]}" for ruleset in markers.keys()]
-        leg1 = ax.legend(bbox_to_anchor=(1, 0.79), handles=marker_legend_patches, labels=marker_legend_labels, loc='upper right', handleheight=1.5)
+        marker_legend_labels = [f"{name_map[ruleset]}" for ruleset in markers.keys()]
+        leg1 = ax.legend(title="Rulesets", bbox_to_anchor=(1.025, 0.53), handles=marker_legend_patches, labels=marker_legend_labels, loc='upper right', handleheight=1.5)
         ax.add_artist(leg1)
-
         color_legend_patches = [mlines.Line2D([0], [0], color=color) for rate, color in colors.items()]
         color_legend_labels = [f"{rate} Gbps" for rate in colors.keys()]
-        ax.legend(handles=color_legend_patches, labels=color_legend_labels, loc='upper right', handleheight=1.5)
+        ax.legend(title="Rate", bbox_to_anchor=(1.025, 1), handles=color_legend_patches, labels=color_legend_labels, loc='upper right', handleheight=1.5)
         
         plt.tight_layout()
-        plt.ylim(0, 100)
         
         if output_folder:
             plt.savefig(os.path.join(output_folder, f"{key}_cpu_usage.png"))
         plt.close()
 
 
-def parse_results(input_folder, output_folder):
+udp_rulesets_name_map = {"udp": "UDP Base", "udp_subset_50%": "UDP 50%", "udp_subset_10%": "UDP 10%"}
+tcp_rulesets_name_map = {"tcp": "TCP Base", "tcp_subset_50%": "TCP 50%", "tcp_subset_10%": "TCP 10%"}
+
+def parse_results(input_folder, output_folder, protocol="udp"):
     if output_folder and not os.path.exists(output_folder):
         os.makedirs(output_folder)
 
-    parsed_data = parse_folders(input_folder)
+    parsed_data = parse_folders(input_folder, protocol)
     to_df_list = []
     columns = ["key", "ruleset", "rate", "packets_sent", "suricata_packets", "dropped_packets", "alerts",  "cpu_usage"]
     for key, data in parsed_data.items():
@@ -222,20 +251,23 @@ def parse_results(input_folder, output_folder):
             for rate, metrics in ruleset_data.items():
                 to_df_list.append((key, ruleset, rate, metrics["packets_sent"], metrics["suricata_packets"], metrics["dropped_packets"],  metrics["alerts"],  metrics["cpu_usage"]))
     plot_data = pd.DataFrame(to_df_list, columns=columns)
-    plot_cpu_usage(plot_data, output_folder)
-    plot_packets_not_inspected(plot_data, output_folder)
+    name_map = udp_rulesets_name_map if protocol == "udp" else tcp_rulesets_name_map
+    plot_cpu_usage(plot_data, output_folder, name_map)
+    plot_packets_not_inspected(plot_data, output_folder, name_map)
 
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o','--output_folder', type=str, help='Path to output folder', required=True)
-    
+    parser.add_argument('-p','--protocol', type=str, help='Protocol to analyze (udp or tcp)', required=True)
+
     args = parser.parse_args()
     
     print(f"Input folder: {args.input_folder}")
     print(f"Output folder: {args.output_folder}")
+    print(f"Protocol: {args.protocol}")
 
-    parse_results(args.input_folder, args.output_folder)
+    parse_results(args.input_folder, args.output_folder, protocol=args.protocol)
 
 if __name__ == '__main__':
     main()
