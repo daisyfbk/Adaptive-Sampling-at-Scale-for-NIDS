@@ -633,7 +633,7 @@ logging:
 af-packet:
   - interface: ens3f0np0
     # Number of receive threads. "auto" uses the number of cores
-    threads: 32 
+    threads: 16 
     # Default clusterid. AF_PACKET will load balance packets based on flow.
     cluster-id: 99
     cluster-type: cluster_flow
@@ -697,7 +697,7 @@ af-packet:
   # Put default values here. These will be used for an interface that is not
   # in the list above.
   - interface: default
-    #threads: 32 
+    #threads: 16 
     # If left commented out, defaults to true when not in a copy
     # (inline) mode.
     #tpacket-v3: yes
@@ -1708,7 +1708,7 @@ threading:
     management-cpu-set:
       cpu: [ 7-10 ]  
     worker-cpu-set:
-      cpu: [ 11-42 ]
+      cpu: [ 11-26 ]
       mode: "exclusive"
       prio:
         # low: [ 13 ]

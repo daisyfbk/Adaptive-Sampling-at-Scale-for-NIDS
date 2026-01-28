@@ -39,15 +39,17 @@ class FlowGen(object):
       remaining_flows-=1 # Decrease one since TRex tuple is inclusive
 
   def create_flow(self, stl_flow, vm, pps=1, isg=0):
-    if self.protocol == "tcp":
-      base_pkt = Ether()/IP(src=BASE_SRC_IP, dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT, chksum=0)
-    else:
-      base_pkt = Ether()/IP(src=BASE_SRC_IP, dst=BASE_DST_IP)/UDP(sport=START_PORT, dport=START_PORT, chksum=0)
-
-    payload_data_len = max(0, PKT_SIZE - len(base_pkt) - 4)
+    base_pkt_len = len(Ether()/IP()/TCP()) if self.protocol == "tcp" else len(Ether()/IP()/UDP())
+      
+    payload_data_len = max(0, PKT_SIZE - base_pkt_len - 4)
     payload = ''.join(random.choices(string.ascii_letters, k=payload_data_len))
 
-    return STLStream(packet=STLPktBuilder(pkt=base_pkt/payload, vm=vm), mode=STLTXCont(pps=pps), isg=isg, flow_stats=stl_flow)
+    if self.protocol == "tcp":
+      pkt = Ether()/IP(src=BASE_SRC_IP, dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT)/payload
+    else:
+      pkt = Ether()/IP(src=BASE_SRC_IP, dst=BASE_DST_IP)/UDP(sport=START_PORT, dport=START_PORT)/payload
+
+    return STLStream(packet=STLPktBuilder(pkt=pkt, vm=vm), mode=STLTXCont(pps=pps), isg=isg, flow_stats=stl_flow)
 
 
   def get_flows(self):
@@ -77,7 +79,6 @@ class FlowGen(object):
 
 
 def main(args):
-  # create client
   c = STLClient()
   try:
     flow_gen = FlowGen(args.protocol, args.flows)
@@ -112,7 +113,7 @@ if __name__ == "__main__":
 
   parser.add_argument('-p', '--port', type=int, default=0, help='Port to send traffic')
   parser.add_argument('-d', '--duration', type=int, default=10, help='Duration of the test in seconds')
-  parser.add_argument('-r', '--rate', type=str, default="1%", help='TRex style multiplier, preferably with link percentage style')
+  parser.add_argument('-r', '--rate', type=str, default="1%", help='TRex style multiplier, preferably with link percentage format')
   parser.add_argument('-f', '--flows', type=int, default=1000, help='Number of flows')
   parser.add_argument('--protocol', type=str, choices=['tcp', 'udp'], default='tcp', help='Protocol type')
   parser.add_argument('-l', '--log_file', type=str,  help='Log File')

@@ -646,13 +646,13 @@ dpdk:
   # RX queues (and TX queues in IPS mode) are assigned to cores in 1:1 ratio
   interfaces:
     - interface: 0000:c1:00.0 # PCIe address of the NIC port
-      threads: 8 
+      threads: 16 
       interrupt-mode: false # true to switch to interrupt mode 
       promisc: true # promiscuous mode - capture all packets
       multicast: true # enables also detection on multicast packets
       checksum-checks: false # if Suricata should validate checksums
       checksum-checks-offload: false # if possible offload checksum validation to the NIC (saves Suricata resources)
-      mtu: 1500 # Set MTU of the device in bytes
+      mtu: 9000 # Set MTU of the device in bytes
       vlan-strip-offload: false # if possible enable hardware vlan stripping
       # rss-hash-functions: 0x0 # advanced configuration option, use only if you use untested NIC card and experience RSS warnings,
       # For `rss-hash-functions` use hexadecimal 0x01ab format to specify RSS hash function flags - DumpRssFlags can help (you can see output if you use -vvv option during Suri startup)
@@ -673,7 +673,7 @@ dpdk:
       copy-iface: none # or PCIe address of the second interface
 
     - interface: default
-      threads: 8 
+      threads: 16 
       promisc: true
       multicast: true
       checksum-checks: true
@@ -1696,7 +1696,7 @@ threading:
     management-cpu-set:
       cpu: [ 7-10 ]  # include only these CPUs in affinity settings
     worker-cpu-set:
-      cpu: [ 11-18 ]
+      cpu: [ 11-26 ]
       mode: "exclusive"
       prio:
         # low: [ 13 ]
