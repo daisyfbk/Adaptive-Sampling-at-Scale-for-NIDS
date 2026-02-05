@@ -14,10 +14,10 @@ trex_folder=$1
 output_folder=$2 # Relative or absolute?
 
 # Experiment settings
-loops=5
+loops=1
 time_to_monitor=80
 time_to_run=60
-flow=1000
+flow=1000000
 proto="tcp"
 rates=(25 50 75 100)
 
@@ -104,7 +104,7 @@ for config in ./../etc/config/*.yaml; do
                     cd $source_folder
                     # python ../etc/trex/rulesets.py -r $rate -l "$output_folder_final"/trex.log
                     # python ../etc/trex/send_big_pcap.py -d $time_to_run -f $flow -l "$output_folder_final"/trex.log
-                    python ../etc/trex/high_volume_flows.py -d $time_to_run -f $flow -r "$rate""%" --protocol $proto -l "$output_folder_final"/trex.log
+                    python ../etc/trex/elephants_mice.py -d $time_to_run -f $flow -r "$rate""%" --protocol $proto -l "$output_folder_final"/trex.log
 
                     echo "Finished sending traffic"
                     echo "Waiting for monitor to finish..."

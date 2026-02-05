@@ -15,15 +15,14 @@ output_folder=$2 # Relative or absolute?
 
 # Experiment settings
 loops=1
-proto="udp" # "tcp"
-time_to_monitor=20
-time_to_run=10
-rates=(0.1) #(25 50 75 100)
-flows=(100) #(10 100 1000)
+time_to_monitor=80
+time_to_run=60
+rates=(25 50 75 100)
+flows=(10 100 1000)
 
 # Cores setup
 suricata_management_core="7-10"
-suricata_threads=(16) # (8 16 32)
+suricata_threads=(8 16 32)
 
 # Config indicator
 change_start_str="af-packet"
@@ -103,7 +102,8 @@ for config in ./../etc/config/*.yaml; do
 
                         sleep 5
                         cd $source_folder
-                        python ../etc/trex/high_volume_flows.py -d $time_to_run -f $flow -r "$rate""%" --protocol $proto -l "$output_folder_final"/trex.log
+                        python ../etc/trex/elephants_mice.py -d $time_to_run -e $flow  -m 10000 -r "$rate""%" -l "$output_folder_final"/trex.log
+
                         echo "Finished sending traffic"
 
                         echo "Waiting for monitor to finish..."
@@ -121,7 +121,6 @@ for config in ./../etc/config/*.yaml; do
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
                     done
                 done
-                exit
             done
         done
     done
