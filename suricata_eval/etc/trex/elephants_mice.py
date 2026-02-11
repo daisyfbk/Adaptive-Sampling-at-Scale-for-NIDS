@@ -18,6 +18,9 @@ BASE_DST_IP="192.168.0.0"
 START_PORT = 20
 END_PORT = 65535
 
+MICE_PERCENT = 1
+ELEPHANT_PERCENT = 99
+
 malicious_string = "MALICIOUS_PAYLOAD"
 
 class FlowGen(object):
@@ -25,7 +28,7 @@ class FlowGen(object):
         self.base_rate = float(rate.split('%')[0] if '%' in rate else rate)
         self.flow_stats = flow_stats
 
-    def __create_ip_range_for_flows(self, num_flows, base_src_ip):
+    def __create_range_for_flows(self, num_flows, base_src_ip):
         flow_list = []
         src_ip = base_src_ip
         remaining_flows = num_flows - 1
@@ -67,13 +70,13 @@ class FlowGen(object):
         
         final_flows = []
         if elephant:
-            rate = float((self.base_rate * 99) / 100)
+            rate = float((self.base_rate * ELEPHANT_PERCENT) / 100)
         else:
-            rate = float((self.base_rate * 1) / 100)
+            rate = float((self.base_rate * MICE_PERCENT) / 100)
 
-        for flow in self.__create_ip_range_for_flows(flows, base_src_ip):
+        for range_ in self.__create_range_for_flows(flows, base_src_ip):
             vm_var = STLVM()
-            vm_var.tuple_var(ip_min=flow['ip_src'], ip_max=flow['ip_src'], port_min=flow['min_port'], port_max=flow['max_port'], name='tuple')
+            vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
             vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
             if elephant:
                 vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')

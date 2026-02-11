@@ -28,7 +28,7 @@ def main(args):
         c.reset(ports=[args.port])
 
         
-        d = c.push_remote(args.pcap_file, ipg_usec = ipg_usec, speedup = 1000, count = 50)  
+        d = c.push_remote(args.pcap_file, args.port, ipg_usec = ipg_usec, speedup = 1000, count = 1000, duration = args.duration)  
         c.wait_on_traffic()
         stats = c.get_stats()
         if args.log_file:
@@ -48,7 +48,6 @@ if __name__ == "__main__":
 
     parser.add_argument('-p', '--port', type=int, default=0, help='Port to send traffic')
     parser.add_argument('-d', '--duration', type=int, default=10, help='Duration of the test in seconds')
-    parser.add_argument('-f', '--flows', type=int, default=10, help='Number of flows')
     parser.add_argument('-r', '--rate', type=str, default="1%", help='Define the rate in percentages of the link speed')
     parser.add_argument('--pcap_file', type=str, required=True, help='PCAP to send')
     parser.add_argument('-l', '--log_file', type=str, help='Log File')

@@ -27,7 +27,11 @@ for pcap_file in "$pcap_folder"/*.pcap; do
         mkdir -p "$final_folder"
 
         dataset=$(basename $pcap_folder)
-        sudo ip netns exec dpu2 suricata -vv -c $script_path/config/suricata_$dataset.yaml -S $script_path/rulesets/emerging-all.rules -l $final_folder -r $pcap_file
+        if [[ $dataset == *"CIC"* ]]; then
+            sudo ip netns exec dpu2 suricata -vv -c $script_path/config/suricata_$dataset.yaml -S $script_path/rulesets/emerging-all.rules -l $final_folder -r $pcap_file
+        else
+            sudo ip netns exec dpu2 suricata -vv -c $script_path/config/suricata.yaml -S $script_path/rulesets/emerging-all.rules -l $final_folder -r $pcap_file
+        fi
         sleep 5
     fi
 done

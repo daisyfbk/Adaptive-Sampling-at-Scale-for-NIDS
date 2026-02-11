@@ -89,7 +89,7 @@ outputs:
 
   # Extensible Event Format (nicknamed EVE) event log in JSON format
   - eve-log:
-      enabled: no
+      enabled: yes
       filetype: regular #regular|syslog|unix_dgram|unix_stream|redis
       filename: eve.json
       # Enable for multi-threaded eve.json output; output files are amended with
@@ -242,6 +242,7 @@ outputs:
               # applayer: yes
             #packethdr: no
         - http:
+            enabled: no
             extended: yes     # enable this for extended logging information
             # custom allows additional HTTP fields to be included in eve-log.
             # the example below adds three additional fields when uncommented
@@ -256,7 +257,7 @@ outputs:
             #version: 3
 
             # Enable/disable this logger. Default: enabled.
-            #enabled: yes
+            enabled: no
 
             # Control logging of requests and responses:
             # - requests: enable logging of DNS queries
@@ -276,6 +277,7 @@ outputs:
             #types: [a, aaaa, cname, mx, ns, ptr, txt]
         - mdns:
         - tls:
+            enabled: no
             extended: yes     # enable this for extended logging information
             # output TLS transaction where the session is resumed using a
             # session id
@@ -309,37 +311,37 @@ outputs:
             #md5: [body, subject]
 
         #- dnp3
-        - websocket
-        #- enip
-        - ftp
-        - rdp
-        - nfs
-        - smb:
-            # restrict to only certain types in the following list
-            #types: [file, tree_connect, negotiate, dcerpc, create,
-            #  session_setup, ioctl, rename, set_file_path_info, generic]
-        - tftp
-        - ike
-        - dcerpc
-        - krb5
-        - bittorrent-dht
-        - snmp
-        - rfb
-        - sip
-        - quic
-        - ldap
-        - pop3
+        # - websocket
+        # #- enip
+        # - ftp
+        # - rdp
+        # - nfs
+        # - smb:
+        #     # restrict to only certain types in the following list
+        #     #types: [file, tree_connect, negotiate, dcerpc, create,
+        #     #  session_setup, ioctl, rename, set_file_path_info, generic]
+        # - tftp
+        # - ike
+        # - dcerpc
+        # - krb5
+        # - bittorrent-dht
+        # - snmp
+        # - rfb
+        # - sip
+        # - quic
+        # - ldap
+        # - pop3
         - arp:
             enabled: no        # Many events can be logged. Disabled by default
         - dhcp:
-            enabled: yes
+            enabled: no
             # When extended mode is on, all DHCP messages are logged
             # with full detail. When extended mode is off (the
             # default), just enough information to map a MAC address
             # to an IP address is logged.
             extended: no
-        - ssh
-        - mqtt:
+        # - ssh
+        # - mqtt:
             # passwords: yes           # enable output of passwords
             # string-log-limit: 1KiB   # limit size of logged strings in bytes.
                                        # Can be specified in KiB, MiB, GiB. Just a number
@@ -348,9 +350,9 @@ outputs:
                                        # Note that the size is also bounded by
                                        # the maximum parsed message size (see
                                        # app-layer configuration)
-        - http2
+        # - http2
         # dns over http2
-        - doh2
+        # - doh2
         - pgsql:
             enabled: no
             # passwords: yes           # enable output of passwords. Disabled by default
@@ -633,7 +635,7 @@ logging:
 af-packet:
   - interface: ens3f0np0
     # Number of receive threads. "auto" uses the number of cores
-    threads: 8 
+    threads: 32 
     # Default clusterid. AF_PACKET will load balance packets based on flow.
     cluster-id: 99
     cluster-type: cluster_qm # cluster_round_robin,cluster_flow, cluster_qm
@@ -697,7 +699,7 @@ af-packet:
   # Put default values here. These will be used for an interface that is not
   # in the list above.
   - interface: default
-    #threads: 8 
+    #threads: 32 
     # If left commented out, defaults to true when not in a copy
     # (inline) mode.
     #tpacket-v3: yes
@@ -1708,7 +1710,7 @@ threading:
     management-cpu-set:
       cpu: [ 7-10 ]  
     worker-cpu-set:
-      cpu: [ 11-18 ]
+      cpu: [ 11-42 ]
       mode: "exclusive"
       prio:
         # low: [ 13 ]
