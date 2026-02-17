@@ -14,7 +14,7 @@ trex_folder=$1
 output_folder=$2 # Relative or absolute?
 
 # Experiment settings
-loops=1
+loops=5
 time_to_monitor=80
 time_to_run=60
 rates=(25 50 75 100)

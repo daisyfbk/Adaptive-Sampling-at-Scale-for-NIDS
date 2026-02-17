@@ -21,14 +21,14 @@ LINK_SPEED = 100 # Gbps
 def main(args):
     c = STLClient()
    
-    ipg_usec = 1
+    ipg_usec = 0.1
     count = 1
     try:
         c.connect()
         c.reset(ports=[args.port])
 
         
-        d = c.push_remote(args.pcap_file, args.port, ipg_usec = ipg_usec, speedup = 1000, count = 1000, duration = args.duration)  
+        d = c.push_remote(args.pcap_file, args.port, ipg_usec = ipg_usec, speedup = 100000, count = 10000, duration = args.duration)  
         c.wait_on_traffic()
         stats = c.get_stats()
         if args.log_file:

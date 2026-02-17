@@ -52,13 +52,27 @@ def parse_stats_log(path):
                                 total_mice_packets = int(protocol_packets.group(1))
                             total_protocol_packets += int(protocol_packets.group(1))
 
+                    if f"flow.{protocol}" in line:
+                        protocol_flows = re.search(r'(\d+)$', line)
+                        if protocol_flows:
+                            if protocol == "tcp":
+                                total_elephants_flows = int(protocol_flows.group(1))
+                            else:
+                                total_mice_flows = int(protocol_flows.group(1))
+
+                if f"decoder.pkts" in line:
+                    total_processed_match = re.search(r'(\d+)$', line)
+                    if total_processed_match:
+                        total_processed_packets = int(total_processed_match.group(1))
+                    break
+
                 if f"decoder.pkts" in line:
                     total_processed_match = re.search(r'(\d+)$', line)
                     if total_processed_match:
                         total_processed_packets = int(total_processed_match.group(1))
                     break
     
-    return total_processed_packets, total_protocol_packets, total_elephants_packets, total_mice_packets
+    return total_processed_packets, total_protocol_packets, total_elephants_packets, total_mice_packets, total_elephants_flows, total_mice_flows
 
 def parse_eve_json(path):
     mice_flows = []
@@ -78,7 +92,6 @@ def parse_eve_json(path):
                         mice_flows.append(total_packets)
 
     return elephant_flows, mice_flows
-
 
 def parse_trex_log(path):
     packets_sent = 0
@@ -121,7 +134,7 @@ def parse_cpu_usage_log(path):
 def parse_files(path):
     alerts, dropped_packets = parse_suricata_log(path)
     packets_sent, elephants_packets_sent, mice_packets_sent = parse_trex_log(path)
-    total_processed_packets, total_protocol_packets, total_elephants_packets, total_mice_packets = parse_stats_log(path)
+    total_processed_packets, total_protocol_packets, total_elephants_packets, total_mice_packets, total_elephants_flows, total_mice_flows = parse_stats_log(path)
     cpu_usage_list = parse_cpu_usage_log(path)
     elephants_per_flow_processed, mice_per_flow_processed = parse_eve_json(path)
     
@@ -131,8 +144,22 @@ def parse_files(path):
 
     elephants_packets_not_processed = (elephants_packets_sent - total_elephants_packets) / elephants_packets_sent * 100 if elephants_packets_sent > 0 else 0
     mice_packets_not_processed = (mice_packets_sent - total_mice_packets) / mice_packets_sent * 100 if mice_packets_sent > 0 else 0
+
+    return_dict = {
+        "packets_sent": packets_sent,
+        "suricata_packets": suricata_packets,
+        "dropped_packets": dropped_packets,
+        "total_elephants_flows": total_elephants_flows,
+        "total_mice_flows": total_mice_flows,
+        "elephants_packets_not_processed": elephants_packets_not_processed,
+        "mice_packets_not_processed": mice_packets_not_processed,
+        "elephants_per_flow_processed": elephants_per_flow_processed,
+        "mice_per_flow_processed": mice_per_flow_processed,
+        "alerts": alerts,
+        "cpu_usage": cpu_usage_list
+    }
     
-    return (packets_sent, suricata_packets, dropped_packets, elephants_packets_not_processed, mice_packets_not_processed, elephants_per_flow_processed, mice_per_flow_processed, alerts, cpu_usage_list)
+    return return_dict
 
 def parse_flows(flows_path, num_of_cores, flows_value, rate_value, parsed_results):
     for strategy in os.listdir(flows_path):
@@ -152,6 +179,8 @@ def parse_flows(flows_path, num_of_cores, flows_value, rate_value, parsed_result
                     parsed_results[key][flows_value][rate_value] = {"packets_sent": [], 
                                                                     "suricata_packets": [], 
                                                                     "dropped_packets": [], 
+                                                                    "total_elephants_flows": [],
+                                                                    "total_mice_flows": [],
                                                                     "elephants_packets_not_processed": [],
                                                                     "mice_packets_not_processed": [],
                                                                     "elephants_per_flow_processed": [],
@@ -161,15 +190,8 @@ def parse_flows(flows_path, num_of_cores, flows_value, rate_value, parsed_result
                     for loop_folder in os.listdir(ruleset_path):
                         metrics = parse_files(os.path.join(ruleset_path, loop_folder))
 
-                        parsed_results[key][flows_value][rate_value]["packets_sent"].append(metrics[0])
-                        parsed_results[key][flows_value][rate_value]["suricata_packets"].append(metrics[1])   
-                        parsed_results[key][flows_value][rate_value]["dropped_packets"].append(metrics[2])
-                        parsed_results[key][flows_value][rate_value]["elephants_packets_not_processed"].append(metrics[3])
-                        parsed_results[key][flows_value][rate_value]["mice_packets_not_processed"].append(metrics[4])
-                        parsed_results[key][flows_value][rate_value]["elephants_per_flow_processed"].append(metrics[5])
-                        parsed_results[key][flows_value][rate_value]["mice_per_flow_processed"].append(metrics[6])
-                        parsed_results[key][flows_value][rate_value]["alerts"].append(metrics[7])
-                        parsed_results[key][flows_value][rate_value]["cpu_usage"].append(metrics[8])
+                        for metric_name in parsed_results[key][flows_value][rate_value]:
+                             parsed_results[key][flows_value][rate_value][metric_name].append(metrics[metric_name])
 
 def parse_folders(input_folder):
     parsed_results = {}
@@ -209,8 +231,8 @@ def plot_packets_not_inspected(plot_data, output_folder):
         for flows in flows_list:
             flows_data = subset_df[subset_df["flows"] == flows]
             
-            not_inspected_means = []
-            not_inspected_stds = []
+            not_processed_means = []
+            not_processed_stds = []
             
             for rate in rates_sorted:
                 rate_data = flows_data[flows_data["rate"] == rate]
@@ -225,20 +247,20 @@ def plot_packets_not_inspected(plot_data, output_folder):
                     dropped_percent = [(dropped[i] / sent[i]) * 100 if sent[i] > 0 else 0 for i in range(len(sent))]
                     not_inspected = [not_received[i] + dropped_percent[i] for i in range(len(not_received))]
                     
-                    not_inspected_means.append(np.mean(not_inspected))
-                    not_inspected_stds.append(np.std(not_inspected))
+                    not_processed_means.append(np.mean(not_inspected))
+                    not_processed_stds.append(np.std(not_inspected))
             
             ax.fill_between(range(len(rates_sorted)), 
-                           [m - s for m, s in zip(not_inspected_means, not_inspected_stds)],
-                           [m + s for m, s in zip(not_inspected_means, not_inspected_stds)],
+                           [m - s for m, s in zip(not_processed_means, not_processed_stds)],
+                           [m + s for m, s in zip(not_processed_means, not_processed_stds)],
                            alpha=0.2, color=colors[flows])
             
-            ax.plot(rates_sorted, not_inspected_means, color=colors[flows], marker=markers[flows], markersize=8, label=flows, linestyle='-')
+            ax.plot(rates_sorted, not_processed_means, color=colors[flows], marker=markers[flows], markersize=8, label=flows, linestyle='-')
         
         ax.set_xlabel("Rate (Gbps)")
         ax.set_ylabel("Packets Not Inspected (%)")
         ax.legend(title="Flows", loc='best', handleheight=1.5)
-        ax.set_ylim(-2, 105)
+        ax.set_ylim(-5, 105)
         plt.tight_layout()
         
         if output_folder:
@@ -300,50 +322,36 @@ def plot_elephants_vs_mice_not_processed(plot_data, output_folder):
     for key in plot_data["key"].unique():
         subset_df = plot_data[plot_data["key"] == key]
         
-        fig, (ax_top, ax_bottom) = plt.subplots(2, 1, figsize=(10, 10))
+        fig, ax = plt.subplots(figsize=(12, 6))
         rates_sorted = sorted(subset_df["rate"].unique(), key=lambda x: int(x))
-        
-        # Plot elephants on top
-        for flows in flows_list:
-            flows_data = subset_df[subset_df["flows"] == flows]
-            
-            not_processed_means = []
-            
-            for rate in rates_sorted:
-                rate_data = flows_data[flows_data["rate"] == rate]
-                
-                if len(rate_data) > 0:
-                    row = rate_data.iloc[0]
-                    not_processed_means.append(row["elephants_packets_not_processed"])
-            
-            ax_top.plot(rates_sorted, not_processed_means, color=colors[flows], 
-                       marker=markers[flows], markersize=8, label=flows, linestyle='-')
-        
-        ax_top.set_ylabel("Packets Not Processed (%)")
-        ax_top.set_title("Elephants")
-        ax_top.set_ylim(-5, 105)
-        ax_top.legend(title="Elephant Flows", loc='best', handleheight=1.5)
-        
+
         # Plot mice on bottom
         for flows in flows_list:
             flows_data = subset_df[subset_df["flows"] == flows]
             
             not_processed_means = []
+            not_processed_stds = []
             
             for rate in rates_sorted:
                 rate_data = flows_data[flows_data["rate"] == rate]
                 
                 if len(rate_data) > 0:
                     row = rate_data.iloc[0]
-                    not_processed_means.append(row["mice_packets_not_processed"])
+                    not_processed_means.append(np.mean(row["mice_packets_not_processed"]))
+                    not_processed_stds.append(np.std(row["mice_packets_not_processed"]))
             
-            ax_bottom.plot(rates_sorted, not_processed_means, color=colors[flows], 
-                          marker=markers[flows], markersize=8, linestyle='-')
+            ax.fill_between(range(len(rates_sorted)), 
+                           [m - s for m, s in zip(not_processed_means, not_processed_stds)],
+                           [m + s for m, s in zip(not_processed_means, not_processed_stds)],
+                           alpha=0.2, color=colors[flows])
+            
+            ax.plot(rates_sorted, not_processed_means, color=colors[flows], marker=markers[flows], markersize=8, label=flows, linestyle='-')
         
-        ax_bottom.set_xlabel("Rate (Gbps)")
-        ax_bottom.set_ylabel("Packets Not Processed (%)")
-        ax_bottom.set_title("Mice")
-        ax_bottom.set_ylim(-5, 105)
+        ax.set_xlabel("Rate (Gbps)")
+        ax.set_ylabel("Packets Not Processed (%)")
+        ax.set_title("Mice")
+        ax.set_ylim(-5, 105)
+        ax.legend(title="Flows", loc='best', handleheight=1.5)
         
         plt.tight_layout()
         
@@ -430,18 +438,19 @@ def parse_results(input_folder, output_folder):
     parsed_data = parse_folders(input_folder)
  
     to_df_list = []
-    columns = ["key", "flows", "rate", "packets_sent", "suricata_packets", "dropped_packets", \
-                "elephants_packets_not_processed", "mice_packets_not_processed", "elephants_per_flow_processed", 
+    columns = ["key", "flows", "rate", "packets_sent", "suricata_packets", "dropped_packets", "total_elephants_flows", 
+               "total_mice_flows", "elephants_packets_not_processed", "mice_packets_not_processed", "elephants_per_flow_processed", 
                 "mice_per_flow_processed", "alerts",  "cpu_usage"]
     for key, data in parsed_data.items():
         for flows, flows_data in data.items():
             for rate, metrics in flows_data.items():
-                to_df_list.append((key, flows, rate, metrics["packets_sent"], metrics["suricata_packets"], metrics["dropped_packets"], \
-                                    metrics["elephants_packets_not_processed"], metrics["mice_packets_not_processed"], metrics["elephants_per_flow_processed"], 
+                to_df_list.append((key, flows, rate, metrics["packets_sent"], metrics["suricata_packets"], metrics["dropped_packets"], metrics["total_elephants_flows"],
+                                   metrics["total_mice_flows"], metrics["elephants_packets_not_processed"], metrics["mice_packets_not_processed"], metrics["elephants_per_flow_processed"], 
                                     metrics["mice_per_flow_processed"], metrics["alerts"],  metrics["cpu_usage"]))
     plot_data = pd.DataFrame(to_df_list, columns=columns)
 
     plot_cpu_usage(plot_data, output_folder)
+    # plot_flows_processed(plot_data, output_folder)
     plot_packets_not_inspected(plot_data, output_folder)
     plot_elephants_vs_mice_not_processed(plot_data, output_folder)
     plot_elephants_vs_mice_boxplot(plot_data, output_folder)
