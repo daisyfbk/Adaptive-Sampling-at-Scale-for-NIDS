@@ -1,0 +1,162 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::fd::AsFd;
+use std::fs;
+use std::path::Path;
+
+use libbpf_rs::{Xdp};
+use libbpf_rs::XdpFlags;
+use libbpf_rs::MapCore;
+
+use libc::if_nametoindex;
+
+use ctrlc;
+use clap::Parser;
+use serde_json;
+
+
+const NANOSECONDS_IN_SECOND: u64 = 1000000000;
+
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    #[arg(short, long, required=true, help = "Network interface to attach the XDP program to")]
+    interface: String,
+    #[arg(short, long, required=true, help = "Config file for the desired sampling type")]
+    sampling_config: String,
+}
+
+
+fn configure_packet_sample(sampling_filepath: &Path) -> (u32, f64) {
+    let config_data = fs::read_to_string(sampling_filepath).expect("Failed to read sampling config file");
+    let config_json: serde_json::Value = serde_json::from_str(&config_data).expect("Failed to parse JSON");
+    
+    let packets = config_json["packets"].as_u64().expect("Failed to read 'packets' from config");
+    let window_size = config_json["window_size"].as_f64().expect("Failed to read 'window_size' from config");
+    
+    return (packets as u32, window_size);
+}
+
+fn main() {
+    let args = Args::parse();  
+
+    let if_name = std::ffi::CString::new(args.interface).expect("Failed to convert interface name to CString");
+    let if_index = unsafe { if_nametoindex(if_name.as_ptr()) };
+
+    let sampling_filepath = Path::new(&args.sampling_config);
+    let sampling_name = sampling_filepath.file_stem().unwrap().to_str().unwrap();
+    let ebpf_file_path = format!("{}/bpf/{}.c", env!("CARGO_MANIFEST_DIR"), sampling_name);
+
+    println!("{}", ebpf_file_path);
+    let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
+    let mut bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
+
+    let (packets, window_size) = configure_packet_sample(sampling_filepath);
+    let final_window_size = (window_size * NANOSECONDS_IN_SECOND as f64) as u64; // Convert to nanoseconds for the eBPF code
+
+    println!("Configuring sampling strategy `{}` with packets={} and window_size={} seconds", sampling_name, packets, window_size);
+    if sampling_name == "packet_sample" {
+        let map_name = "queue_monitor";
+        if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
+            let mut value = vec![];
+            value.extend_from_slice(&packets.to_le_bytes());
+            value.extend_from_slice(&final_window_size.to_le_bytes());
+            value.extend_from_slice(&0u32.to_le_bytes());
+            value.extend_from_slice(&0u64.to_le_bytes());
+            for i in 0..64 {
+                let key_bytes = (i as u32).to_le_bytes();
+                if let Err(e) = map.update(&key_bytes, &value, libbpf_rs::MapFlags::ANY)  {
+                    eprintln!("Failed to update map: {}", e);
+                }
+            }
+        }
+    } else if sampling_name == "flow_sample" {
+        let map_name = "sampler_map";
+        if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
+            let mut value = vec![];
+            value.extend_from_slice(&packets.to_le_bytes());
+            value.extend_from_slice(&final_window_size.to_le_bytes());
+            let key = 0u32;
+            let key_bytes = key.to_le_bytes();
+            if let Err(e) = map.update(&key_bytes, &value, libbpf_rs::MapFlags::ANY)  {
+                eprintln!("Failed to update map: {}", e);
+            }
+        }
+    } else {
+        panic!("Unsupported sampling strategy: {}", sampling_name);
+    }
+
+    let map_name = "counter_map";
+    if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
+        let mut value = vec![];
+        value.extend_from_slice(&0u32.to_le_bytes());
+        let key_bytes = (0u32).to_le_bytes();
+            if let Err(e) = map.update(&key_bytes, &value, libbpf_rs::MapFlags::ANY)  {
+                eprintln!("Failed to update map: {}", e);
+            }
+    }
+
+    /* Get the eBPF function/program from the eBPF source code */
+    let prog_name = "sample";
+    let prog = bpf_object.progs_mut().find(|x| x.name() == prog_name).
+                    expect(&format!("Failed to find program `{prog_name}`"));
+
+     /* Attach the function to the interface with *_MODE */
+    let xdp_flags = XdpFlags::DRV_MODE;
+    let xdp_prog = Xdp::new(prog.as_fd());
+    if let Err(e) = xdp_prog.attach(if_index.try_into().expect("Failed converting to i32"), XdpFlags::from_bits_retain(xdp_flags.bits())) {
+        panic!("Failed to attach XDP program: {}", e);
+    }   
+    
+     /* Initialize CTRL-C handler to stop loop */
+    let running = Arc::new(AtomicBool::new(true));
+    let r = running.clone();
+    ctrlc::set_handler(move || {
+        r.store(false, Ordering::SeqCst);
+        println!("Ctrl+C pressed. Exiting loop and detaching XDP");
+    }).expect("Error setting Ctrl-C handler");
+
+    println!("\nRunning Sampling algorithm `{}` on {:?}", sampling_name, if_name);
+    println!("Press CTRC-C to gracefully stop it\n");
+    
+    /* Loop until CTRL-C  */
+    while running.load(Ordering::SeqCst){
+    }
+
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "counter_map") {
+        if let Ok(value) = map.lookup(&0u32.to_le_bytes(), libbpf_rs::MapFlags::ANY) {
+            let value = value.unwrap();
+            if value.is_empty() == false && value.len() >= 4 {
+                let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+                println!("\nTotal packets processed: {}", packet_count);
+            } else {
+                println!("\nFailed to read packet count from counter_map");
+            }
+        }
+    }
+    /* Print flow_monitor map entries */
+    // if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
+    //     let map_entries_len = map.keys().count();
+        
+    //     println!("\nflow_monitor map has {} entries", map_entries_len);
+    //     for key in map.keys() {
+    //         if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
+    //             let value = value.unwrap();
+    //             if value.is_empty() == false && value.len() >= 24 {
+    //                 let packets_to_sample = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+    //                 let window_size_ns = u64::from_le_bytes([value[4], value[5], value[6], value[7], value[8], value[9], value[10], value[11]]);
+    //                 let packets = u32::from_le_bytes([value[12], value[13], value[14], value[15]]);
+    //                 let last_seen = u64::from_le_bytes([value[16], value[17], value[18], value[19], value[20], value[21], value[22], value[23]]);
+    //                 println!("Key: {:?}, Value: packets_to_sample={}, window_size_ns={}, packets={}, last_seen={}", key, packets_to_sample, window_size_ns, packets, last_seen);
+    //             } else {
+    //                 println!("Failed to read flow_monitor entry for key {:?}", key);
+    //             }
+    //         }
+    //     }
+    // }
+
+    /* Detach the XDP code from the interface because it by default outlives the user plane program  */
+    if let Err(e) = xdp_prog.detach(if_index.try_into().expect("Failed converting to i32"), XdpFlags::from_bits_retain(xdp_flags.bits())) {
+        panic!("Failed to detach XDP program: {}", e);
+    }
+}
