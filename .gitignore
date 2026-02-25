@@ -3,3 +3,9 @@ datasets/
 results/
 pcaps/
 graphs/
+rulesets_filter/
+rulesets/
+segmenting_pcaps/
+
+debug
+target
