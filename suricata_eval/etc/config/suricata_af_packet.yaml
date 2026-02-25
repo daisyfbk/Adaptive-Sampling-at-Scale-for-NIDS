@@ -635,7 +635,7 @@ logging:
 af-packet:
   - interface: ens3f0np0
     # Number of receive threads. "auto" uses the number of cores
-    threads: 16 
+    threads: 8 
     # Default clusterid. AF_PACKET will load balance packets based on flow.
     cluster-id: 99
     cluster-type: cluster_qm # cluster_round_robin,cluster_flow, cluster_qm
@@ -699,7 +699,7 @@ af-packet:
   # Put default values here. These will be used for an interface that is not
   # in the list above.
   - interface: default
-    #threads: 16 
+    #threads: 8 
     # If left commented out, defaults to true when not in a copy
     # (inline) mode.
     #tpacket-v3: yes
@@ -1710,7 +1710,7 @@ threading:
     management-cpu-set:
       cpu: [ 7-10 ]  
     worker-cpu-set:
-      cpu: [ 11-26 ]
+      cpu: [ 11-18 ]
       mode: "exclusive"
       prio:
         # low: [ 13 ]
@@ -1888,9 +1888,9 @@ rule-files:
 ## Auxiliary configuration files.
 ##
 
-classification-file: /usr/local/etc/suricata/classification.config
-reference-config-file: /usr/local/etc/suricata/reference.config
-# threshold-file: /usr/local/etc/suricata/threshold.config
+classification-file: /home/hbeckerbrum/NIDS_project/suricata_eval/etc/config/classification.config
+reference-config-file: /home/hbeckerbrum/NIDS_project/suricata_eval/etc/config/reference.config
+threshold-file: /home/hbeckerbrum/NIDS_project/suricata_eval/etc/config/threshold.config
 
 ##
 ## Suricata as a Firewall options (experimental)

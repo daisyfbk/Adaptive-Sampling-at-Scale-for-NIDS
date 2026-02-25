@@ -119,6 +119,7 @@ for config in ./../etc/config/*.yaml; do
                         sleep 3
 
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
+                        exit
                     done
                 done
             done

@@ -45,6 +45,9 @@ tx_packets_processed=0
 rx_reports_with_data=0
 tx_reports_with_data=0
 
+# ethtool -S $tx_interface > "$output_folder"/"$tx_interface"_initial_stats.log
+# ethtool -S $rx_interface > "$output_folder"/"$rx_interface"_initial_stats.log
+
 sleep $time_interval
 end=$((SECONDS+time_to_run-1))
 while [[ $SECONDS -lt $end ]]
@@ -78,6 +81,9 @@ do
     tx_packets_initial=$tx_packets
     sleep $time_interval
 done  
+
+# ethtool -S $tx_interface > "$output_folder"/"$tx_interface"_final_stats.log
+# ethtool -S $rx_interface > "$output_folder"/"$rx_interface"_final_stats.log
 
 end_time=$SECONDS
 echo "$rx_bytes_processed bytes processed" >> $rx_out_file

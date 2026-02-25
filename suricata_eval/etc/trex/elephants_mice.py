@@ -97,9 +97,8 @@ def main(args):
         c.connect()
         c.reset(ports=[args.port])
         flow_ids = c.add_streams(elephants_flows + mice_flows, ports=[args.port])
-        
         c.clear_stats()
-        c.start(ports=[args.port], duration=args.duration) # , mult=args.rate
+        c.start(ports=[args.port], duration=args.duration)
         c.wait_on_traffic(ports = [args.port])
 
         stats = c.get_stats()
