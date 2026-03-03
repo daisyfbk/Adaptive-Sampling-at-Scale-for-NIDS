@@ -8,7 +8,7 @@ output_folder = "/home/hbeckerbrum/NIDS_project/suricata_eval/scripts/../results
 
 pktgen.pcap(port, "on");
 pktgen.set(port, "rate", 0.5) --50
-pktgen.set(port, "count", 471237)
+pktgen.set(port, "count", 2808)
 pktgen.delay(1000);
 
 pktgen.page("main")
@@ -20,7 +20,7 @@ pktgen.stop(port);
 pktgen.delay(1000); --Important delay
 
 local stats = pktgen.portStats(port)
-local file = io.open(output_folder.."2013-12-17_capture1_ctu_7.txt", "w")
+local file = io.open(output_folder.."long_attack.txt", "w")
 if file then
     file:write("Lua Version      : " .. pktgen.info.Lua_Version .. "\n")
     file:write("Pktgen Version   : " .. pktgen.info.Pktgen_Version .. "\n")
