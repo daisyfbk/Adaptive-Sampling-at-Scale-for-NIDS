@@ -9,3 +9,4 @@ segmenting_pcaps/
 
 debug
 target
+*.o
