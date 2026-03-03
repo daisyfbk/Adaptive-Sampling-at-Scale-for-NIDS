@@ -3,12 +3,12 @@ package.path = package.path ..";?.lua;test/?.lua;app/?.lua;"
 require "Pktgen"
 
 port = 0
-time_to_run = 5
-output_folder = "/home/hbeckerbrum/NIDS_project/suricata_eval/scripts/../results/multi///100000_mice/8_cores/flow_sample/loop_1/"
+time_to_run = 8
+output_folder = "/home/hbeckerbrum/NIDS_project/suricata_eval/scripts/../results/scenario_with_big_elephants///1000_mice/16_cores/flow_sample/loop_1/"
 
 pktgen.pcap(port, "on");
-pktgen.set(port, "rate", 1) --50
-pktgen.set(port, "count", 541043)
+pktgen.set(port, "rate", 0.5) --50
+pktgen.set(port, "count", 471237)
 pktgen.delay(1000);
 
 pktgen.page("main")
@@ -20,7 +20,7 @@ pktgen.stop(port);
 pktgen.delay(1000); --Important delay
 
 local stats = pktgen.portStats(port)
-local file = io.open(output_folder.."2015-07-28_mixed.before.infection.txt", "w")
+local file = io.open(output_folder.."2013-12-17_capture1_ctu_7.txt", "w")
 if file then
     file:write("Lua Version      : " .. pktgen.info.Lua_Version .. "\n")
     file:write("Pktgen Version   : " .. pktgen.info.Pktgen_Version .. "\n")

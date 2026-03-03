@@ -18,8 +18,11 @@ BASE_DST_IP="192.168.0.0"
 START_PORT = 20
 END_PORT = 65535
 
-MICE_PERCENT = 1
-ELEPHANT_PERCENT = 99
+# MICE_PERCENT = 30
+# ELEPHANT_PERCENT = 70
+
+MICE_PERCENT = 5
+ELEPHANT_PERCENT = 95
 
 malicious_string = "MALICIOUS_PAYLOAD"
 
@@ -74,7 +77,11 @@ class FlowGen(object):
         else:
             rate = float((self.base_rate * MICE_PERCENT) / 100)
 
-        for range_ in self.__create_range_for_flows(flows, base_src_ip):
+        flow_ranges = self.__create_range_for_flows(flows, base_src_ip)
+        num_flow_ranges = len(flow_ranges)
+        rate_per_flow = rate / num_flow_ranges if num_flow_ranges > 0 else rate
+
+        for range_ in flow_ranges:
             vm_var = STLVM()
             vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
             vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
@@ -83,7 +90,7 @@ class FlowGen(object):
             else:
                 vm_var.write(fv_name='tuple.port', pkt_offset='UDP.sport')
             vm_var.fix_chksum()
-            final_flows.append(self.__create_flow(stl_flow, vm_var, "tcp" if elephant else "udp", elephant=elephant, percentage=rate))
+            final_flows.append(self.__create_flow(stl_flow, vm_var, "tcp" if elephant else "udp", elephant=elephant, percentage=rate_per_flow))
         
         return final_flows
 
@@ -128,5 +135,6 @@ if __name__ == "__main__":
     parser.add_argument('-l', '--log_file', type=str,  help='Log File')
 
     args = parser.parse_args()
-
+    print(f"Starting to send elephant mice traffic with TRex on port {args.port} for {args.duration} seconds at rate {args.rate} with {args.elephants} elephant flows and {args.mice} mice flows")
     main(args)
+    print("Finished sending elephant mice traffic with TRex")

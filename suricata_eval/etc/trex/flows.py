@@ -28,15 +28,18 @@ class FlowGen(object):
 		self.flow_list = []
 
 		src_ip = BASE_SRC_IP
-		remaining_flows = flows - 1
-		for i in range(0, math.ceil(remaining_flows/(END_PORT - START_PORT))):
-			src_ip = str(ipaddress.ip_address(src_ip) + i)
-			self.flow_list.append({'ip_src': src_ip, 
-															'min_port': START_PORT, 
-																'max_port': min(START_PORT+remaining_flows, END_PORT)})
+		remaining_flows = flows
+		i = 0
+		while remaining_flows > 0:
+			src_ip = str(ipaddress.ip_address(BASE_SRC_IP) + i)
+			port_range = min(remaining_flows, END_PORT - START_PORT + 1)
+			max_port = START_PORT + port_range - 1
+			self.flow_list.append({'ip_src': src_ip, 'min_port': START_PORT, 'max_port': max_port})
 
-			remaining_flows-=(END_PORT - START_PORT)
-			remaining_flows-=1 # Decrease one since TRex tuple is inclusive
+			remaining_flows -= port_range
+			print("Added flow with src ip %s and port range %d-%d" % (src_ip, START_PORT, max_port))
+			print("Remaining flows to generate: %d" % remaining_flows)
+			i += 1
 
 	def create_flow(self, stl_flow, vm, pps=1, isg=0):
 		base_pkt_len = len(Ether()/IP()/TCP()) if self.protocol == "tcp" else len(Ether()/IP()/UDP())
@@ -63,9 +66,11 @@ class FlowGen(object):
 			raise Exception("FLOW '%s' not available" % self.flow_stats)
 
 		final_flows = []
+		total_flows = 0
 		for flow in self.flow_list:
 			vm_var = STLVM()
 			vm_var.tuple_var(ip_min=flow['ip_src'], ip_max=flow['ip_src'], port_min=flow['min_port'], port_max=flow['max_port'], name='tuple')
+			total_flows += (flow['max_port'] - flow['min_port'] + 1)
 			vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
 			if self.protocol == "tcp":
 				vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
@@ -75,6 +80,8 @@ class FlowGen(object):
 			vm_var.fix_chksum()
 
 			final_flows.append(self.create_flow(stl_flow, vm_var))
+
+		print("Total flows generated: %d" % total_flows)
 		return final_flows
 
 
@@ -83,7 +90,6 @@ def main(args):
 	try:
 		flow_gen = FlowGen(args.protocol, args.flows)
 		flows = flow_gen.get_flows()
-
 		c.connect()
 		c.reset(ports=[args.port])
 		stream_ids = c.add_streams(flows, ports=[args.port])
