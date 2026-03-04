@@ -25,7 +25,7 @@ ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
 # Cores setup
 suricata_management_core="7-10"
-suricata_threads=(16 32) #(8 16 32)
+suricata_threads=(8 16 32) #(8 16 32)
 pktgen_cores="0-4"
 pktgen_tx_cores="1:4"
 trex_cores="5-8"
@@ -45,11 +45,11 @@ stategies=("no_sampling" "flow_sample" "packet_sample")
 
 # Small Elephants
 # elephant_flows=(10000)
-# mice_flows=(100000)
+# mice_flows_values=(100000)
 
 # Big elephants
 elephant_flows=(10)
-mice_flows=(1000 10000 100000)
+mice_flows_values=(10000 100000) #(1000 10000 100000)
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Ruleset: $ruleset; config: $config;\n"
@@ -60,18 +60,16 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
-    for mice_flow in "${mice_flows[@]}"; do
+    for mice_flows in "${mice_flows_values[@]}"; do
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"flow_sample"* ]]; then
-                continue
-            fi
+            # if [[ $sampling_mode != *"no_sampling"* ]]; then
+            #     continue
+            # fi
 
             if [[ $sampling_mode == *"flow_sample"* ]]; then
                 sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
             elif [[ $sampling_mode == *"packet_sample"* ]]; then
                 sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
-            else
-                unset sampling_config_file
             fi
 
             for i in $(seq 1 $loops); do
@@ -89,7 +87,7 @@ for threads in "${suricata_threads[@]}"; do
                 mkdir -p "$output_folder_final"
                 sed -i "s|output_folder = .*|output_folder = \"$output_folder_final\"|" $pktgen_script
 
-                if [[ -v sampling_config_file ]]; then
+                if [[ -v sampling_config_file && $sampling_mode != *"no_sampling"* ]]; then
                     cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
                     sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                     sampling_pid=$!
@@ -97,10 +95,8 @@ for threads in "${suricata_threads[@]}"; do
 
                 sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' -
-                echo "Configuring Pktgen..." 
-                cd $pktgen_folder
-                bash $source_folder/utils/pktgen_multi_pcaps.sh $pcaps_folder $pktgen_cores $pktgen_tx_cores $tx_pci_address $pktgen_script &
-                pktgen_pid=$!
+                echo "Setting up TCPReplay..." 
+                bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $pktgen_cores $tx_interface $output_folder_final &
 
                 echo "Configuring TRex..." 
                 cd $trex_folder
@@ -117,20 +113,21 @@ for threads in "${suricata_threads[@]}"; do
                 sleep 2
 
                 echo "Sending traffic with Pktgen and TRex..." 
-                python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flow -r "$rate""%" -l "$output_folder_final"/trex.log
+                python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flows -r "$rate""%" -l "$output_folder_final"/trex.log
 
                 echo "Finished sending traffic"
                 echo "Waiting for monitor to finish..."
                 wait $monitor_pid
                 if [[ -f /usr/local/var/run/suricata.pid ]]; then
+                    echo "Stopping Suricata..."
                     sudo kill -INT $(cat /usr/local/var/run/suricata.pid)
                     sudo rm /usr/local/var/run/suricata.pid
                 fi
                 sudo kill -INT $trex_pid
                 sudo rm -rf /dev/hugepages/*
                 sudo rm -rf /mnt/huge/*
-                if [[ -v sampling_config_file ]]; then
-                    sudo kill -SIGINT $sampling_pid
+                if [[ -v sampling_config_file && $sampling_mode != *"no_sampling"* ]]; then
+                    sudo kill -INT $sampling_pid
                 fi
 
                 sleep 5

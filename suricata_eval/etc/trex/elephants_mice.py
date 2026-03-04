@@ -10,6 +10,7 @@ import ipaddress
 import json
 import string
 import random
+import time
 
 PKT_SIZE=1518
 
@@ -23,8 +24,6 @@ END_PORT = 65535
 
 MICE_PERCENT = 5
 ELEPHANT_PERCENT = 95
-
-malicious_string = "MALICIOUS_PAYLOAD"
 
 class FlowGen(object):
     def __init__(self, rate, flow_stats="fs"):
@@ -47,12 +46,8 @@ class FlowGen(object):
     def __create_flow(self, stl_flow, vm, protocol, elephant=True, percentage=1, isg=0):
         base_pkt_len = len(Ether()/IP()/TCP()) if protocol == "tcp" else len(Ether()/IP()/UDP())
             
-        if not elephant:
-            payload_data_len = max(0, PKT_SIZE - base_pkt_len - len(malicious_string) - 4)
-            payload = malicious_string + ''.join(random.choices(string.ascii_letters, k=payload_data_len))
-        else:
-            payload_data_len = max(0, PKT_SIZE - base_pkt_len - 4)
-            payload = ''.join(random.choices(string.ascii_letters, k=payload_data_len))
+        payload_data_len = max(0, PKT_SIZE - base_pkt_len - 4)
+        payload = ''.join(random.choices(string.ascii_letters, k=payload_data_len))
 
         if protocol == "tcp":
             pkt = Ether()/IP(dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT)/payload
@@ -105,8 +100,10 @@ def main(args):
         c.reset(ports=[args.port])
         flow_ids = c.add_streams(elephants_flows + mice_flows, ports=[args.port])
         c.clear_stats()
+        start = time.time()
         c.start(ports=[args.port], duration=args.duration)
         c.wait_on_traffic(ports = [args.port])
+        print(f"Traffic generation completed in {time.time() - start} seconds")
 
         stats = c.get_stats()
         if args.log_file:
@@ -137,4 +134,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(f"Starting to send elephant mice traffic with TRex on port {args.port} for {args.duration} seconds at rate {args.rate} with {args.elephants} elephant flows and {args.mice} mice flows")
     main(args)
-    print("Finished sending elephant mice traffic with TRex")

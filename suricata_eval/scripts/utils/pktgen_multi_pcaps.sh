@@ -18,6 +18,7 @@ for pcap in $pcap_folder/*.pcap; do
     packet_count=$(tshark -r $pcap | wc -l)
     sed -i "s/pktgen.set(port, \"count\", .*/pktgen.set(port, \"count\", $packet_count)/" $pktgen_script
     wait
+    echo "Sending $packet_count packets from $pcap..."
     sudo ./builddir/app/pktgen -l $pktgen_cores -n 4 --proc-type primary --a $source_pci_address -- -v -G -T -N -m "[$pktgen_tx_cores].0" -s 0:$pcap -f $pktgen_script > /dev/null 2>&1
     sleep_time=10
 done

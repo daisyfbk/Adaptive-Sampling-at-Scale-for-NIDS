@@ -324,8 +324,9 @@ def plot_packets_processed_and_missed_signatures(parsed_results, output_folder):
             
             plt.tight_layout()
             
-            os.makedirs(output_folder, exist_ok=True)
-            output_path = os.path.join(output_folder, f'packets_and_signatures_{mice_flows}_{core_num}.png')
+            final_output_folder = os.path.join(output_folder, core_num+"_cores")
+            os.makedirs(final_output_folder, exist_ok=True)
+            output_path = os.path.join(final_output_folder, f'packets_and_signatures_{mice_flows}_{core_num}.png')
             plt.savefig(output_path)
             plt.close()
 
@@ -334,7 +335,6 @@ def plot_packets_processed_and_missed_alerts(parsed_results, output_folder):
     for mice_flows in sorted(parsed_results.keys()):
         if mice_flows == "baseline":
             continue
-        
         
         for core_num in sorted(parsed_results[mice_flows].keys()):
             fig, ax = plt.subplots(figsize=(10, 6))
@@ -402,8 +402,9 @@ def plot_packets_processed_and_missed_alerts(parsed_results, output_folder):
             
             plt.tight_layout()
             
-            os.makedirs(output_folder, exist_ok=True)
-            output_path = os.path.join(output_folder, f'packets_and_alerts_{mice_flows}_{core_num}.png')
+            final_output_folder = os.path.join(output_folder, core_num+"_cores")
+            os.makedirs(final_output_folder, exist_ok=True)
+            output_path = os.path.join(final_output_folder, f'packets_and_alerts_{mice_flows}_{core_num}.png')
             plt.savefig(output_path)
             plt.close()
 
