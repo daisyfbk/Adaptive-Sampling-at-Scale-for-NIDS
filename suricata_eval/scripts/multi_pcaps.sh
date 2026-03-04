@@ -25,7 +25,7 @@ ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
 # Cores setup
 suricata_management_core="7-10"
-suricata_threads=(8 16 32) #(8 16 32)
+suricata_threads=(8) #(8 16 32)
 pktgen_cores="0-4"
 pktgen_tx_cores="1:4"
 trex_cores="5-8"
@@ -40,16 +40,16 @@ bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 loops=1
 time_to_monitor=80
 time_to_run=60
-rate=99
+rate=60
 stategies=("no_sampling" "flow_sample" "packet_sample")
 
 # Small Elephants
-# elephant_flows=(10000)
-# mice_flows_values=(100000)
+elephant_flows=(10000)
+mice_flows_values=(100000)
 
 # Big elephants
-elephant_flows=(10)
-mice_flows_values=(10000 100000) #(1000 10000 100000)
+# elephant_flows=(10)
+# mice_flows_values=(1000 10000 100000) #(1000 10000 100000)
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Ruleset: $ruleset; config: $config;\n"
@@ -62,9 +62,9 @@ for threads in "${suricata_threads[@]}"; do
     
     for mice_flows in "${mice_flows_values[@]}"; do
         for sampling_mode in "${stategies[@]}"; do
-            # if [[ $sampling_mode != *"no_sampling"* ]]; then
-            #     continue
-            # fi
+            if [[ $sampling_mode != *"flow_sample"* ]]; then
+                continue
+            fi
 
             if [[ $sampling_mode == *"flow_sample"* ]]; then
                 sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
@@ -100,7 +100,7 @@ for threads in "${suricata_threads[@]}"; do
 
                 echo "Configuring TRex..." 
                 cd $trex_folder
-                sudo ./t-rex-64 -i --prefix trex  > "$output_folder_final"/trex_server.log 2>&1 &
+                sudo ./t-rex-64 -i  > "$output_folder_final"/trex_server.log 2>&1 &
                 trex_pid=$!
                 sleep 10
 

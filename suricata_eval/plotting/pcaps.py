@@ -123,6 +123,24 @@ def parse_pktgen_log(path):
    
     return total_packets
 
+def parse_tcpreplay(path):
+    total_packets = 0
+    for file in os.listdir(path):
+        if file.endswith(".txt"):
+            tcpreplay_log_path = os.path.join(path, file)
+            packets_sent = 0
+            if os.path.exists(tcpreplay_log_path):
+                with open(tcpreplay_log_path, 'r') as f:
+                    for line in f:
+                        if "Successful packets:" in line:
+                            packets_sent = line.split(":")[1].strip()
+                            break
+
+                total_packets += int(packets_sent)
+   
+    return total_packets
+
+
 def parse_trex_log(path):
     packets_sent = 0
     elephants_packets = 0
@@ -182,7 +200,7 @@ def process_non_baseline(input_folder, mice_flows, cores,  parsed_results):
                 folder_path = os.path.join(strategy_path, loop_folder)
                 
                 trex_tx_packets, trex_elephants_packets, trex_mice_packets = parse_trex_log(folder_path)
-                total_tx_packets = parse_pktgen_log(folder_path)
+                total_tx_packets = parse_tcpreplay(folder_path)
                 if trex_tx_packets > 0:
                     total_tx_packets += trex_tx_packets
                 
@@ -308,7 +326,7 @@ def plot_packets_processed_and_missed_signatures(parsed_results, output_folder):
             ax.set_ylabel('Packets (%)', color='black')
             ax.set_ylim(0, 105)
             ax.tick_params(axis='y', labelcolor='black')
-            ax.legend(loc='best')
+            ax.legend(loc='upper left')
             
             ax2 = ax.twinx()
             ax2.plot(x, missed_signatures, color='red', marker='o', linewidth=2, markersize=8, label='Missed Signatures')
@@ -317,7 +335,7 @@ def plot_packets_processed_and_missed_signatures(parsed_results, output_folder):
             ax2.set_yticks(sorted(ax2_y_ticks))
             ax2.tick_params(axis='y', labelcolor='red')
             
-            ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}')
+            ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}, Baseline Signatures: {len(baseline_signatures)}')
             ax.set_xticks(x)
             ax.set_xticklabels(strategies_names)
             ax.grid(True, alpha=0.3, axis='y')
@@ -387,7 +405,7 @@ def plot_packets_processed_and_missed_alerts(parsed_results, output_folder):
             ax.set_ylabel('Packets (%)', color='black')
             ax.set_ylim(0, 105)
             ax.tick_params(axis='y', labelcolor='black')
-            ax.legend(loc='best')
+            ax.legend(loc='upper left')
             
             ax2 = ax.twinx()
             ax2.plot(x, missed_alerts, color='red', marker='o', linewidth=2, markersize=8, label='Missed Alerts (%)')

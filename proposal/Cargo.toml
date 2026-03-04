@@ -4,3 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+libbpf-rs = "0.24.8"
+ctrlc = "3.1"
+libc = "0.2"
+plain = "0.2.3"
+chrono = "0.4.41"
+nix = "0.30.1"
+serde = "1.0.219"
+clap = { version = "4.5.39", features = ["derive"]}
+serde_json = {version = "1.0.140", features = ["preserve_order"]}
+network-interface = "2.0.5"
