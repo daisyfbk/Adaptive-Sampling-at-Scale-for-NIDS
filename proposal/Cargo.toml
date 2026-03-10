@@ -14,3 +14,4 @@ serde = "1.0.219"
 clap = { version = "4.5.39", features = ["derive"]}
 serde_json = {version = "1.0.140", features = ["preserve_order"]}
 network-interface = "2.0.5"
+sysinfo = "0.38.3"

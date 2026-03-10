@@ -8,9 +8,15 @@
 
 #include "parser.h"
 
-#define DEFAULT_PACKETS_TO_SAMPLE 100
-#define DEFAULT_WINDOW_SIZE_NS 1000000000 /* 1 second in nanoseconds */
+#define DEFAULT_PACKETS_TO_SAMPLE 10
+#define DEFAULT_WINDOW_SIZE_NS 100000000000 /* 1 second in nanoseconds */
 
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u32);
+    __uint(max_entries, 1);
+} total_packet_count SEC(".maps");
 
 typedef struct __attribute__((__packed__)){
     __u8 saddr[16]; 
@@ -18,7 +24,7 @@ typedef struct __attribute__((__packed__)){
     __u16 sport;
     __u16 dport;
     __u8 protocol;
-}five_tuple;
+} five_tuple;
 
 typedef struct __attribute__((__packed__)) {
     __u32 packets_to_sample;
@@ -26,26 +32,26 @@ typedef struct __attribute__((__packed__)) {
     __u32 packets;
     __u64 last_seen;
     __u8 sample;
-}flow_info;
+} flow_info;
 
 struct {
-    __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
+    __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
-    __uint(max_entries, 65536); 
-}flow_monitor SEC(".maps");
+    __uint(max_entries, 170000); 
+} flow_monitor SEC(".maps");
 
 
 
 SEC("xdp")
-int sample(struct xdp_md *ctx) {
+int dynamic_sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,
                             .head = (void *)(unsigned long)ctx->data };
     
     __u32 key = 0;
-    __u32 *counter = bpf_map_lookup_elem(&counter_map, &key);
+    __u32 *counter = bpf_map_lookup_elem(&total_packet_count, &key);
     if (counter){
         __sync_fetch_and_add(counter, 1);
     }
@@ -104,34 +110,31 @@ int sample(struct xdp_md *ctx) {
     flow_key.dport = dport;
 
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
-    if (!flow) {       
-        __u32 key = 0;
-        sampler_data *sampler = bpf_map_lookup_elem(&sampler_map, &key);
-        if (!sampler) {
-            sampler_data default_sampler = {.packets_to_sample = DEFAULT_PACKETS_TO_SAMPLE, .window_size_ns = DEFAULT_WINDOW_SIZE_NS};
-            bpf_map_update_elem(&sampler_map, &key, &default_sampler, BPF_ANY);
-            sampler = &default_sampler;
-        }
-
-        flow_info new_flow = {.packets_to_sample = sampler->packets_to_sample, .window_size_ns = sampler->window_size_ns, .packets = 0, .last_seen = curr_time};
-        bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);  
-        flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
-    }
-
-    if (flow && flow->sample){
-        if (flow && flow->sample && curr_time - flow->last_seen >= flow->window_size_ns) {
+    if (flow){
+        if (curr_time - flow->last_seen >= flow->window_size_ns) {
             flow->packets = 0;
             flow->last_seen = curr_time;
+            flow->sample = 0;
         }
 
-        if (flow && flow->packets < flow->packets_to_sample) {
-            flow->packets++;
-            bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
-            return XDP_PASS;
+        if (flow->sample){
+            if (flow->packets < flow->packets_to_sample) {
+                flow->packets++;
+                bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+            }else{
+                return XDP_DROP;
+            }
         }
+
+        bpf_printk("Flow observed: %d packets\n", flow->packets);
+        flow->packets++;
+        bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+    }else{
+        flow_info new_flow = {.packets_to_sample = DEFAULT_PACKETS_TO_SAMPLE, .window_size_ns = DEFAULT_WINDOW_SIZE_NS, .packets = 1, .last_seen = curr_time, .sample = 0};
+        bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
     }
 
-    return XDP_DROP;
+    return XDP_PASS;
 }
 
 char _license[] SEC("license") = "GPL";
