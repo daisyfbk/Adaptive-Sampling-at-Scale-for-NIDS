@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs;
@@ -17,9 +16,21 @@ use sysinfo::System;
 use std::thread;
 use std::collections::BTreeSet;
 
+
+mod utils {
+    pub mod btree_node;
+    pub mod monitoring;
+}
+
+mod strategies {
+    pub mod probabilistic;
+    //pub mod first_n;
+    //pub mod offloaded;
+}
+
 use crate::utils::btree_node::BTreeNode;
 use crate::utils::monitoring::{monitor_dropped_packets_from_suricata_folder, monitor_cpus};
-use crate::strategies::probabilistic::setup_sampling;
+use crate::strategies::probabilistic::ProbabilisticSampling;
 
 const MONITORING_INTERVAL: u64 = 1; // in seconds
 const CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshold to trigger sampling adjustments
@@ -55,8 +66,8 @@ fn process_args() -> ParsedArgs {
     println!("Sampling type: {}", args.sampling_type.as_ref().unwrap());
 
     let cores: Vec<&str> = args.cores_range.split(&[',', '-'][..]).collect();
-    let mut start_core: u8 = 0;
-    let mut end_core: u8 = 0;
+    let start_core: u8;
+    let end_core: u8;
     if cores.len() == 2 {
         start_core = cores[0].parse().expect("Invalid start core");
         end_core = cores[1].parse().expect("Invalid end core");
@@ -109,23 +120,15 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
     problematic_flows
 }
 
-fn reset_sampling(flows_to_reset: &Vec<u8>, bpf_object: &libbpf_rs::Object) {
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
-        map.delete_batch(flows_to_reset, flows_to_reset.len() as u32, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY).expect("Failed to reset sampling_config map");
-    }
-}
-
-
-
-
 fn main() {
     let args = process_args();
 
     let ebpf_file_path = format!("{}/bpf/{}.c", env!("CARGO_MANIFEST_DIR"), args.sampling_type);
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
-    let prog = bpf_object.progs_mut().find(|x| x.name() == PROGRAM_NAME).
-                    expect(&format!("Failed to find program `{PROGRAM_NAME}`"));
+    let prog_name = format!("{}_sampling", args.sampling_type);
+    let prog = bpf_object.progs_mut().find(|x| x.name() == prog_name.as_str()).
+                    expect(&format!("Failed to find program `{}`", prog_name));
 
     let xdp_flags = XdpFlags::DRV_MODE;
     let xdp_prog = Xdp::new(prog.as_fd());
@@ -174,8 +177,10 @@ fn main() {
         }
     });
 
+    let mut sampling_class = ProbabilisticSampling::new(TRAFFIC_THRESHOLD_PERCENTAGE);
+
     /* Loop until CTRL-C  */
-    println!("Running XDP program. Press CTRC-C to gracefully stop it\n");
+    println!("Running XDP program. Press CTRL-C to gracefully stop it\n");
     while running.load(Ordering::SeqCst){
         {
             let cpu_usage_list = cpu_usage_list.lock().unwrap();
@@ -187,31 +192,21 @@ fn main() {
 
             if avg > CPU_USAGE_THRESHOLD {
                 println!("Average CPU usage {}% exceeds threshold of {}%. Adjusting sampling...", avg, CPU_USAGE_THRESHOLD);
-                let flows_ordered = find_top_flows(&bpf_object);
-                if args.sampling_type == "probabilistic" {
-                    setup_probabilistic_sampling(&flows_ordered, &bpf_object);
-                } else if args.sampling_type == "first_n" {
-                    //setup_first_n_sampling(&flows_ordered, &bpf_object);
-                }
+                let ordered_flows = find_top_flows(&bpf_object);
+                sampling_class.increase_sampling(&ordered_flows, &bpf_object);
+            }else{
+                sampling_class.decrease_sampling(&bpf_object);
             }
         }
 
         {
-            let perecent_suricata_dropped_packets = suricata_dropped_packets.lock().unwrap();
-            if *perecent_suricata_dropped_packets > DROPPED_PACKETS_THRESHOLD {
-                println!("Dropped packets from Suricata {}% exceeds threshold of {}%. Adjusting sampling...", *perecent_suricata_dropped_packets, DROPPED_PACKETS_THRESHOLD);
-                let flows_ordered = find_top_flows(&bpf_object);
-                if args.sampling_type == "probabilistic" {
-                    setup_probabilistic_sampling(&flows_ordered, &bpf_object);
-                } else if args.sampling_type == "first_n" {
-                    //setup_first_n_sampling(&flows_ordered, &bpf_object);
-                }
+            let percent_suricata_dropped_packets = suricata_dropped_packets.lock().unwrap();
+            if *percent_suricata_dropped_packets > DROPPED_PACKETS_THRESHOLD {
+                println!("Dropped packets from Suricata {}% exceeds threshold of {}%. Adjusting sampling...", *percent_suricata_dropped_packets, DROPPED_PACKETS_THRESHOLD);
+                let ordered_flows = find_top_flows(&bpf_object);
+                sampling_class.increase_sampling(&ordered_flows, &bpf_object);
             }else{
-                if args.sampling_type == "probabilistic" {
-                    setup_probabilistic_sampling(&flows_ordered, &bpf_object);
-                } else if args.sampling_type == "first_n" {
-                    //setup_first_n_sampling(&flows_ordered, &bpf_object);
-                }
+                sampling_class.decrease_sampling(&bpf_object);
             }
         }
         thread::sleep(std::time::Duration::from_secs(MONITORING_INTERVAL));

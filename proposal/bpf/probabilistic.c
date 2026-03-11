@@ -8,6 +8,8 @@
 
 #include "parser.h"
 
+#define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
+
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
@@ -50,7 +52,7 @@ struct {
 
 
 SEC("xdp")
-int dynamic_sampling(struct xdp_md *ctx) {
+int probabilistic_sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,

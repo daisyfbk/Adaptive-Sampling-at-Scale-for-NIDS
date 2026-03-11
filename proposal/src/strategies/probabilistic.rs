@@ -1,12 +1,14 @@
-mod probabilistic;
-
 use std::collections::BTreeSet;
+use std::collections::HashMap;
+
+use libbpf_rs::MapCore;
+
 use crate::utils::btree_node::BTreeNode;
 
 const MIN_K: u8 = 10;
 const MAX_K: u8 = 100;
 
-struct ProbabilisticSampling{
+pub struct ProbabilisticSampling{
     traffic_threshold_percentage: u32,
     k: u8,
     times_k_was_increased: u8,
@@ -15,7 +17,7 @@ struct ProbabilisticSampling{
 }
 
 impl ProbabilisticSampling {
-    fn new(traffic_threshold: u32) -> Self {
+    pub fn new(traffic_threshold: u32) -> Self {
         ProbabilisticSampling {
             traffic_threshold_percentage: traffic_threshold,
             k: MIN_K,
@@ -28,7 +30,7 @@ impl ProbabilisticSampling {
     fn increase_k(&mut self) {
         if self.k < MAX_K {
             self.times_k_was_increased += 1;
-            self.k = self.k + 2u8.pow(self.times_k_was_increased);
+            self.k = self.k + 2u8.pow(self.times_k_was_increased as u32);
         }
     }
 
@@ -38,7 +40,7 @@ impl ProbabilisticSampling {
                 self.k = MIN_K;
                 return;
             }
-            self.k = self.k - 2u8.pow(self.times_k_was_increased);
+            self.k = self.k - 2u8.pow(self.times_k_was_increased as u32);
             self.times_k_was_increased -= 1;
         }
     }
@@ -52,7 +54,7 @@ impl ProbabilisticSampling {
     pub fn increase_sampling(&mut self, flows_ordered_by_size: &BTreeSet<BTreeNode>, bpf_object: &libbpf_rs::Object) {
         let mut flow_percent_used = 0;
 
-        if let (Some(sampling_map)) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
+        if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
             for node in flows_ordered_by_size.iter().rev() {
                 let key = node.flow_key.clone();
                 flow_percent_used += node.percentage as u32;
@@ -70,7 +72,7 @@ impl ProbabilisticSampling {
                     }
                     self.sampling_rate_history.get_mut(&key).unwrap().push((self.times_k_was_increased, percent_to_sample));
                 } else {
-                    self.sampling_rate_history.push(key.clone(), vec![(self.times_k_was_increased, percent_to_sample)]);
+                    self.sampling_rate_history.insert(key.clone(), vec![(self.times_k_was_increased, percent_to_sample)]);
                 }
                 if flow_percent_used >= self.traffic_threshold_percentage {
                     break;
@@ -86,7 +88,8 @@ impl ProbabilisticSampling {
 
         if self.times_k_was_increased == 0 {
             if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
-                sampling_map.delete_batch(&self.flows_to_sample, self.flows_to_sample.len() as u32, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY).expect("Failed to reset flows_to_sample map");
+                let flattened_keys: Vec<u8> = self.flows_to_sample.iter().flatten().cloned().collect();
+                sampling_map.delete_batch(&flattened_keys, self.flows_to_sample.len() as u32, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY).expect("Failed to reset flows_to_sample map");
             }
             self.flows_to_sample.clear();
         }
@@ -99,7 +102,7 @@ impl ProbabilisticSampling {
                 
                 // Remove the latest entry for this flow if it was set in the last increase_k call
                 if self.sampling_rate_history.get(flow_key).unwrap().last().unwrap().0 == self.times_k_was_increased + 1 {
-                    let _ = self.sampling_rate_history.get(flow_key).unwrap().pop(); 
+                    let _ = self.sampling_rate_history.get_mut(flow_key).unwrap().pop(); 
                 }
 
                 let latest_entry = self.sampling_rate_history.get(flow_key).unwrap().last().unwrap();

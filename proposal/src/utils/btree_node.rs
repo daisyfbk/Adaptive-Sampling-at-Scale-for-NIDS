@@ -1,8 +1,6 @@
-mod btree_node;
-
 pub struct BTreeNode {
-    percentage: f32,
-    flow_key: Vec<u8>,
+    pub percentage: f32,
+    pub flow_key: Vec<u8>,
 }
 
 impl PartialEq for BTreeNode {

@@ -1,9 +1,9 @@
-mod monitoring;
-
 use std::io::{BufRead, BufReader};
 use sysinfo::System;
 
-fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str) -> i64 {
+use std::fs::File;
+
+pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str) -> i64 {
     let stats_file = format!("{}/stats.log", suricata_folder);
 
     if let Ok(file) = File::open(&stats_file) {
@@ -41,7 +41,7 @@ fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str) -> i64 {
 
 }
 
-fn monitor_cpus(system: &mut System, start_core: u8, end_core: u8) -> Vec<f32> {
+pub fn monitor_cpus(system: &mut System, start_core: u8, end_core: u8) -> Vec<f32> {
     system.refresh_cpu_usage();
 
     let mut cpu_usages = Vec::new();
