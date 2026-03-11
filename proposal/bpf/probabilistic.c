@@ -8,9 +8,6 @@
 
 #include "parser.h"
 
-#define DEFAULT_PACKETS_TO_SAMPLE 10
-#define DEFAULT_WINDOW_SIZE_NS 100000000000 /* 1 second in nanoseconds */
-
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
@@ -27,19 +24,28 @@ typedef struct __attribute__((__packed__)){
 } five_tuple;
 
 typedef struct __attribute__((__packed__)) {
-    __u32 packets_to_sample;
-    __u64 window_size_ns;
     __u32 packets;
     __u64 last_seen;
-    __u8 sample;
 } flow_info;
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
-    __uint(max_entries, 170000); 
+    __uint(max_entries, 65535); 
 } flow_monitor SEC(".maps");
+
+
+typedef struct __attribute__((__packed__)) {
+    const __u32 percentage_to_sample;
+} flow_sampling_config;
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, five_tuple);
+    __type(value, flow_sampling_config);
+    __uint(max_entries, 65535); 
+} flows_to_sample SEC(".maps");
 
 
 
@@ -111,29 +117,25 @@ int dynamic_sampling(struct xdp_md *ctx) {
 
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     if (flow){
-        if (curr_time - flow->last_seen >= flow->window_size_ns) {
+        /* Age flow, start again couting flow */
+        if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
             flow->packets = 0;
-            flow->last_seen = curr_time;
-            flow->sample = 0;
         }
 
-        if (flow->sample){
-            if (flow->packets < flow->packets_to_sample) {
-                flow->packets++;
-                bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
-            }else{
-                return XDP_DROP;
-            }
-        }
-
-        bpf_printk("Flow observed: %d packets\n", flow->packets);
         flow->packets++;
+        flow->last_seen = curr_time;
         bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
     }else{
-        flow_info new_flow = {.packets_to_sample = DEFAULT_PACKETS_TO_SAMPLE, .window_size_ns = DEFAULT_WINDOW_SIZE_NS, .packets = 1, .last_seen = curr_time, .sample = 0};
+        flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
     }
 
+    flow_sampling_config *sampling_config = bpf_map_lookup_elem(&flows_to_sample, &flow_key);
+    if (sampling_config){
+        if (bpf_get_prandom_u32() % 100 < sampling_config->percentage_to_sample) { 
+            return XDP_DROP;
+        }
+    }
     return XDP_PASS;
 }
 
