@@ -20,7 +20,6 @@ pcaps_folder=$pktgen_folder/pcap/
 ebpf_sampling_folder="/home/hbeckerbrum/NIDS_project/sampling/"
 proposal_folder="/home/hbeckerbrum/NIDS_project/proposal/"
 
-pktgen_script=$source_folder/../etc/pktgen/pcaps.lua
 config=$source_folder/../etc/config/suricata_af_packet.yaml
 ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
@@ -47,8 +46,8 @@ rate=60
 stategies=("no_sampling" "proposal" "flow_sample" "packet_sample")
 
 # Small Elephants
-# elephant_flows=(10000)
-# mice_flows_values=(100000)
+# elephant_flows=(1000)
+# mice_flows_values=(50000)
 
 # Big elephants
 elephant_flows=(10)
@@ -65,10 +64,11 @@ for threads in "${suricata_threads[@]}"; do
     
     for mice_flows in "${mice_flows_values[@]}"; do
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"proposal"* ]]; then # && $sampling_mode != *"packet_sample"* ]]; then
+            if [[ $sampling_mode != *"no_sampling"* ]]; then # && $sampling_mode != *"packet_sample"* ]]; then
                 continue
             fi
             unset sampling_config_file
+            unset sampling_pid
 
             if [[ $sampling_mode == *"flow_sample"* ]]; then
                 sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
@@ -85,7 +85,6 @@ for threads in "${suricata_threads[@]}"; do
                     output_folder_final="$source_folder"/"$output_folder_final"
                 fi
                 mkdir -p "$output_folder_final"
-                sed -i "s|output_folder = .*|output_folder = \"$output_folder_final\"|" $pktgen_script
 
                 if [[ -v sampling_config_file ]]; then
                     cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
@@ -116,7 +115,7 @@ for threads in "${suricata_threads[@]}"; do
                 monitor_pid=$!
                 sleep 2
 
-                echo "Sending traffic with Pktgen and TRex..." 
+                echo "Sending traffic with TRex..." 
                 python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flows -r "$rate""%" -l "$output_folder_final"/trex.log
 
                 echo "Finished sending traffic"
@@ -138,7 +137,6 @@ for threads in "${suricata_threads[@]}"; do
 
                 sleep 5
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
-                exit
             done
         done    
     done

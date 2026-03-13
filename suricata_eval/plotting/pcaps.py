@@ -255,6 +255,9 @@ def process_non_baseline(input_folder, mice_flows, cores, parsed_results):
 def parse_folders(input_folder):
     parsed_results = {}
     for mice_flows in os.listdir(input_folder):
+        if not os.path.isdir(os.path.join(input_folder, mice_flows)):
+            continue
+        
         if mice_flows == "baseline":
             process_baseline(input_folder, parsed_results)
         else:

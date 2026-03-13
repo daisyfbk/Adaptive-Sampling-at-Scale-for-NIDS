@@ -36,8 +36,8 @@ const CPU_MONITORING_INTERVAL: u64 = 1000; // in milliseconds
 const INCREASE_CPU_USAGE_THRESHOLD: f32 = 80.0; // CPU usage percentage threshold to increase sampling
 const DECREASE_CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshold to decrease sampling
 
-const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 10000; // in milliseconds
-const DROPPED_PACKETS_THRESHOLD: i64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
+const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 2500; // in milliseconds
+const DROPPED_PACKETS_THRESHOLD: u64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
 
 const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 80.0; // Example threshold for identifying problematic flows
 
@@ -119,7 +119,7 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
     problematic_flows
 }
 
-fn print_bpf_sampling_config(bpf_object: &libbpf_rs::Object) {
+fn _print_bpf_sampling_config(bpf_object: &libbpf_rs::Object) {
     if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
         println!("Current sampling configuration:");
         for key in sampling_map.keys() {
@@ -135,7 +135,7 @@ fn print_bpf_sampling_config(bpf_object: &libbpf_rs::Object) {
     }
 }
 
-fn print_bpf_flow_monitor(bpf_object: &libbpf_rs::Object) {
+fn _print_bpf_flow_monitor(bpf_object: &libbpf_rs::Object) {
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         println!("Current flow monitor state:");
         for key in map.keys() {
@@ -178,74 +178,101 @@ fn main() {
     );
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
-    let cpu_usage_list = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
-    let cpu_usage_list_clone = cpu_usage_list.clone();
+    let mut sampling_class = ProbabilisticSampling::new(TRAFFIC_THRESHOLD_PERCENTAGE);
+
+
+    let sample_on_cpu_usage = Arc::new(std::sync::Mutex::new(0i64));
+    let sample_on_cpu_usage_cl = sample_on_cpu_usage.clone();
+    let cpu_usage_changed = Arc::new(AtomicBool::new(false));
+    let cpu_usage_changed_cl = cpu_usage_changed.clone();
     let _thread_cpu_monitor = thread::spawn(move || {
         let mut sys = s;
         loop {
             let cpu_usages = monitor_cpus(&mut sys, args.cores_start, args.cores_end);
-            {
-                let mut cpu_usage_list = cpu_usage_list_clone.lock().unwrap();
-                *cpu_usage_list = cpu_usages;
+            let avg = if cpu_usages.is_empty() {
+                0.0
+            } else {
+                cpu_usages.iter().sum::<f32>() / cpu_usages.len() as f32
+            };
+
+            if avg > INCREASE_CPU_USAGE_THRESHOLD {
+                println!("Average CPU usage {}% exceeds threshold of {}%. Increasing sampling...", avg, INCREASE_CPU_USAGE_THRESHOLD);
+                *sample_on_cpu_usage_cl.lock().unwrap() = 1;
+            }else if avg < DECREASE_CPU_USAGE_THRESHOLD {
+                println!("Average CPU usage {}% is below threshold of {}%. Decreasing sampling...", avg, DECREASE_CPU_USAGE_THRESHOLD);
+                *sample_on_cpu_usage_cl.lock().unwrap() = -1;
+            }else {
+                *sample_on_cpu_usage_cl.lock().unwrap() = 0;
             }
+            cpu_usage_changed_cl.store(true, Ordering::SeqCst);
+
             thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL));
         }
     });
 
-    let suricata_folder_clone = args.suricata_folder.clone();
-    let suricata_dropped_packets = Arc::new(std::sync::Mutex::new(0i64));
-    let suricata_dropped_packets_clone = suricata_dropped_packets.clone();
+    let suricata_folder_cl = args.suricata_folder.clone();
+    let sample_on_dropped_pkts = Arc::new(std::sync::Mutex::new(0i64));
+    let sample_on_dropped_pkts_cl = sample_on_dropped_pkts.clone();
+    let dropped_packets_changed = Arc::new(AtomicBool::new(false));
+    let dropped_packets_changed_cl = dropped_packets_changed.clone();
     let _thread_suricata_monitor = thread::spawn(move || {
-        let mut old_drop_count = 0i64;
+        let mut prev_drop_count = 0u64;
+        let mut prev_packet_count = 0u64;
         loop {
-            let (drops_percent, new_drop_count) = monitor_dropped_packets_from_suricata_folder(&suricata_folder_clone, &old_drop_count);
-            old_drop_count = new_drop_count;
-            if drops_percent >= 0 {
-                *suricata_dropped_packets_clone.lock().unwrap() = drops_percent;
+            let monitoring_output = monitor_dropped_packets_from_suricata_folder(&suricata_folder_cl, &prev_packet_count, &prev_drop_count);
+            let drops_percent = if let Some((drops_percent, _prev_packet_count, _prev_drop_count)) = monitoring_output {
+                prev_packet_count = _prev_packet_count;
+                prev_drop_count = _prev_drop_count;
+                drops_percent
             } else {
-                *suricata_dropped_packets_clone.lock().unwrap() = 0;
+                0
+            };
+
+            *sample_on_dropped_pkts_cl.lock().unwrap() = 0;
+            if drops_percent > DROPPED_PACKETS_THRESHOLD {
+                println!("Dropped packets from Suricata {}% exceeds threshold of {}%. Increasing sampling...", drops_percent, DROPPED_PACKETS_THRESHOLD);
+                *sample_on_dropped_pkts_cl.lock().unwrap() = 1;
+            } else if drops_percent == 0 {
+                println!("Dropped packets from Suricata {}% is below threshold of {}%. Decreasing sampling...", drops_percent, DROPPED_PACKETS_THRESHOLD);
+                *sample_on_dropped_pkts_cl.lock().unwrap() = -1;
             }
+
+            dropped_packets_changed_cl.store(true, Ordering::SeqCst);
             thread::sleep(std::time::Duration::from_millis(DROPPED_PACKETS_MONITORING_INTERVAL));
         }
     });
-
-    let mut sampling_class = ProbabilisticSampling::new(TRAFFIC_THRESHOLD_PERCENTAGE);
 
     /* Loop until CTRL-C  */
     println!("Running XDP program. Press CTRL-C to gracefully stop it");
     while running.load(Ordering::SeqCst){
         {
-            let cpu_usage_list = cpu_usage_list.lock().unwrap();
-            let avg = if cpu_usage_list.is_empty() {
-                0.0
-            } else {
-                cpu_usage_list.iter().sum::<f32>() / cpu_usage_list.len() as f32
-            };
-
-            if avg > INCREASE_CPU_USAGE_THRESHOLD {
-                println!("Average CPU usage {}% exceeds threshold of {}%. Increasing sampling...", avg, INCREASE_CPU_USAGE_THRESHOLD);
-                let ordered_flows = find_top_flows(&bpf_object);
-                sampling_class.increase_sampling(&ordered_flows, &bpf_object, false);
-            }else if avg < DECREASE_CPU_USAGE_THRESHOLD {
-                println!("Average CPU usage {}% is below threshold of {}%. Decreasing sampling...", avg, DECREASE_CPU_USAGE_THRESHOLD);
-                sampling_class.decrease_sampling(&bpf_object);
-            }else {
-                println!("Average CPU usage {}% is between thresholds. No sampling adjustments will be made.", avg);
+            let changed = cpu_usage_changed.load(Ordering::SeqCst);
+            if changed {
+                let sample_value = *sample_on_cpu_usage.lock().unwrap();
+                if sample_value == 1 {
+                    let ordered_flows = find_top_flows(&bpf_object);
+                    sampling_class.increase_sampling(&ordered_flows, &bpf_object, false);
+                }else if sample_value == -1 {
+                    sampling_class.decrease_sampling(&bpf_object, false);
+                }
+                cpu_usage_changed.store(false, Ordering::SeqCst);
             }
+           
         }
 
         {
-            let percent_suricata_dropped_packets = suricata_dropped_packets.lock().unwrap();
-            if *percent_suricata_dropped_packets > DROPPED_PACKETS_THRESHOLD {
-                println!("Dropped packets from Suricata {}% exceeds threshold of {}%. Increasing sampling...", *percent_suricata_dropped_packets, DROPPED_PACKETS_THRESHOLD);
-                let ordered_flows = find_top_flows(&bpf_object);
-                sampling_class.increase_sampling(&ordered_flows, &bpf_object, true);
-            }else if *percent_suricata_dropped_packets == 0 {
-                println!("Dropped packets from Suricata {}% is below threshold of {}%. Decreasing sampling...", *percent_suricata_dropped_packets, DROPPED_PACKETS_THRESHOLD);
-                sampling_class.decrease_sampling(&bpf_object);
+            let changed = dropped_packets_changed.load(Ordering::SeqCst);
+            if changed {
+                let sample_value = *sample_on_dropped_pkts.lock().unwrap();
+                if sample_value == 1 {
+                    let ordered_flows = find_top_flows(&bpf_object);
+                    sampling_class.increase_sampling(&ordered_flows, &bpf_object, true);
+                }else if sample_value == -1 {
+                    sampling_class.decrease_sampling(&bpf_object, true);
+                }
+                dropped_packets_changed.store(false, Ordering::SeqCst);
             }
         }
-        thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL));
     }
 
     println!("Ending program and detaching XDP");

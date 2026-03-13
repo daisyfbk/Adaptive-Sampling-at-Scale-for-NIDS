@@ -3,12 +3,12 @@ use sysinfo::System;
 
 use std::fs::File;
 
-pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, old_drop_count: &i64) -> (i64, i64) {
+pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, prev_packet_count: &u64, prev_drop_count: &u64) -> Option<(u64, u64, u64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
 
     if let Ok(file) = File::open(&stats_file) {
-        let mut packets = 0;
-        let mut drops = 0;
+        let mut total_packets = 0;
+        let mut total_drops = 0;
 
         let file = BufReader::new(file);
         let mut lines: Vec<String> = file.lines().filter_map(|line| line.ok()).collect();
@@ -17,8 +17,8 @@ pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, old_d
             if line.starts_with("capture.kernel_packets") {
                 if let Some(num_str) = line.split_whitespace().last() {
                     let num_str = num_str.trim_end_matches(',');
-                    if let Ok(temp_packets) = num_str.parse::<i64>() {
-                        packets = temp_packets;
+                    if let Ok(packets) = num_str.parse::<u64>() {
+                        total_packets = packets;
                     }
                 }
                 break;
@@ -26,25 +26,29 @@ pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, old_d
             if line.starts_with("capture.kernel_drops") {
                 if let Some(num_str) = line.split_whitespace().last() {
                     let num_str = num_str.trim_end_matches(',');
-                    if let Ok(temp_drops) = num_str.parse::<i64>() {
-                        drops = temp_drops;
+                    if let Ok(drops) = num_str.parse::<u64>() {
+                        total_drops = drops;
                     }
                 }
             }
         }
 
-        if packets <= 0 {
-            return (0, 0);
+        if total_packets == 0 {
+            return None;
         }
 
-        let new_drops = drops - *old_drop_count;
-        println!("Packets captured by Suricata: {}, Packets dropped by Suricata: {}, New drops: {}", packets, drops, new_drops);
-        return ((100*new_drops)/packets, drops);
+        let new_packets = total_packets - *prev_packet_count;
+        let new_drops = total_drops - *prev_drop_count;
+        if *prev_packet_count > 0u64 {
+            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
+        }
+        println!("  New packets: {}, New drops: {}, Drop percentage: {}%", new_packets, new_drops, (100*new_drops)/new_packets);
+        return Some(((100*new_drops)/new_packets, new_packets, new_drops));
     } else {
         println!("Failed to open {}", stats_file);
     }
 
-    return (0, 0);
+    return None;
 
 }
 
