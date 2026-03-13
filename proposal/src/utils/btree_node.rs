@@ -1,5 +1,5 @@
 pub struct BTreeNode {
-    pub percentage: f32,
+    pub percentage: f64,
     pub flow_key: Vec<u8>,
 }
 

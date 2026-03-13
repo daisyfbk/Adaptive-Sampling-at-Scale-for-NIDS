@@ -49,7 +49,7 @@ struct {
     __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
-    __uint(max_entries, 170000); //65536
+    __uint(max_entries, 65535); //65536
 }flow_monitor SEC(".maps");
 
 SEC("xdp")

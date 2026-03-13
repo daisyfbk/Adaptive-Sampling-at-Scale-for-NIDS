@@ -40,6 +40,7 @@ struct {
 
 typedef struct __attribute__((__packed__)) {
     const __u32 percentage_to_sample;
+    const __u32 scale; /* Scale to convert percentage to a value between 0 and scale to deal with floats in user space */
 } flow_sampling_config;
 
 struct {
@@ -134,7 +135,7 @@ int probabilistic_sampling(struct xdp_md *ctx) {
 
     flow_sampling_config *sampling_config = bpf_map_lookup_elem(&flows_to_sample, &flow_key);
     if (sampling_config){
-        if (bpf_get_prandom_u32() % 100 < sampling_config->percentage_to_sample) { 
+        if (bpf_get_prandom_u32() % sampling_config->scale < sampling_config->percentage_to_sample) { 
             return XDP_DROP;
         }
     }

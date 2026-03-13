@@ -3,6 +3,8 @@ import os
 import json
 import re
 import matplotlib.pyplot as plt
+import matplotlib.lines as mlines
+
 import numpy as np
 
 def parse_suricata_log(path):
@@ -95,14 +97,15 @@ def parse_rx_log(path):
           
     return packets_rx
 
-def parse_xdp_log(path):
-    xdp_log_path = os.path.join(path, "sampling.log")
+def parse_xdp_log(path, name="sampling.log"):
+    xdp_log_path = os.path.join(path, name)
     packets_rx = 0
     if os.path.exists(xdp_log_path):
         with open(xdp_log_path, 'r') as f:
-            for line in f.readlines():
-                if "Total packets processed" in line:
+            for line in reversed(f.readlines()):
+                if "Total packets" in line:
                     packets_rx = line.split(":")[-1].strip()
+                    break
           
     return packets_rx
 
@@ -140,7 +143,6 @@ def parse_tcpreplay(path):
    
     return total_packets
 
-
 def parse_trex_log(path):
     packets_sent = 0
     elephants_packets = 0
@@ -158,6 +160,28 @@ def parse_trex_log(path):
                 print(f"Error decoding JSON from {trex_log_path}")
 
     return int(packets_sent), int(elephants_packets), int(mice_packets)
+
+def parse_cpu_usage_log(path):
+    cpu_usage_list = []
+    
+    cpu_usage_path = os.path.join(path, "cpu_usage.log")
+    if os.path.exists(cpu_usage_path):
+        with open(cpu_usage_path, 'r') as f:
+            content = f.read()
+            try:
+                data = json.loads(content)["sysstat"]["hosts"][0]
+                if "statistics" in data:
+                    stats = data["statistics"]
+                    for data_dict in stats:
+                        total_usage_per_timestamp = 0
+                        for cpu_data in data_dict["cpu-load"]:
+                            usage = 100 - cpu_data["idle"]
+                            total_usage_per_timestamp += usage
+                        cpu_usage_list.append(total_usage_per_timestamp / len(data_dict["cpu-load"]))
+            except json.JSONDecodeError:
+                cpu_usage_list = []
+    
+    return cpu_usage_list
 
 
 def process_baseline(input_folder, parsed_results):
@@ -181,7 +205,7 @@ def process_baseline(input_folder, parsed_results):
         }
         parsed_results[strategy] = result_loop
 
-def process_non_baseline(input_folder, mice_flows, cores,  parsed_results):
+def process_non_baseline(input_folder, mice_flows, cores, parsed_results):
     core_num = cores.split("_")[0]
     cores_path = os.path.join(input_folder, cores)
     for strategy in os.listdir(cores_path):
@@ -197,33 +221,34 @@ def process_non_baseline(input_folder, mice_flows, cores,  parsed_results):
                 parsed_results[mice_flows][core_num][strategy] = []
             
             for loop_folder in os.listdir(strategy_path):
-                folder_path = os.path.join(strategy_path, loop_folder)
+                final_folder_path = os.path.join(strategy_path, loop_folder)
                 
-                trex_tx_packets, trex_elephants_packets, trex_mice_packets = parse_trex_log(folder_path)
-                total_tx_packets = parse_tcpreplay(folder_path)
+                trex_tx_packets, trex_elephants_packets, trex_mice_packets = parse_trex_log(final_folder_path)
+                total_tx_packets = parse_tcpreplay(final_folder_path)
                 if trex_tx_packets > 0:
                     total_tx_packets += trex_tx_packets
                 
-                rx_packets = parse_rx_log(folder_path)
-                packets, alerts = parse_suricata_log(folder_path)
-                packets_rx_by_suricata, drops = parse_stats_log(folder_path)
-                flows, unique_alerts, unique_signatures = parse_eve_json(folder_path)
-                if "flow_sample" in strategy:
-                    rx_packets = parse_xdp_log(folder_path)
-                else:
-                    rx_packets = parse_rx_log(folder_path)
+                rx_packets = parse_rx_log(final_folder_path)
+                packets, alerts = parse_suricata_log(final_folder_path)
+                packets_rx_by_suricata, drops = parse_stats_log(final_folder_path)
+                flows, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
+                if "no_sampling" not in strategy:
+                    rx_packets = parse_xdp_log(final_folder_path, name="sampling.log" if not "proposal" in strategy else "proposal.log")
 
-                
+                cpu_usage_list = parse_cpu_usage_log(final_folder_path)
+
                 result_loop = {
                     "strategy": strategy,
                     "tx_packets": total_tx_packets,
                     "rx_packets": rx_packets,
+                    "packets_filtered_by_xdp": int(total_tx_packets) - int(rx_packets) - packets_rx_by_suricata,
                     "packets_rx_by_suricata": packets_rx_by_suricata,
                     "drops": drops,
                     "flows": flows,
                     "alerts_count": alerts,
                     "unique_signatures": unique_signatures,
-                    "unique_alerts": unique_alerts
+                    "unique_alerts": unique_alerts,
+                    "cpu_usage": cpu_usage_list
                 }
                 parsed_results[mice_flows][core_num][strategy].append(result_loop)
              
@@ -271,163 +296,175 @@ def parse_folders(input_folder):
     return parsed_results
 
 
-def plot_packets_processed_and_missed_signatures(parsed_results, output_folder):
+def get_strategies_and_names(parsed_results, mice_flows, core_num):
+    strategies = sorted(
+        parsed_results[mice_flows][core_num].keys(),
+        key=lambda s: (
+            0 if s == "no_sampling" else
+            1 if "flow_sample_1000" in s else
+            2 if "flow_sample_500" in s else
+            3 if "flow_sample_100" in s else 4
+        )
+    )
+    strategies_names = []
+    for strategy in strategies:
+        if strategy == "no_sampling":
+            strategies_names.append("No Sampling")
+        elif "flow_sample" in strategy:
+            split_text = strategy.split("_")
+            n = split_text[-2]
+            t = split_text[-1]
+            strategies_names.append(f"Flow Sample\nN={n},T={t}s")
+        elif "packet_sample" in strategy:
+            split_text = strategy.split("_")
+            n = split_text[-2]
+            t = split_text[-1]
+            strategies_names.append(f"Packet Sample\nN={n},T={t}s")
+        else:
+            strategies_names.append(strategy.replace("_", " ").title())
+    return strategies, strategies_names
+
+def compute_metrics(parsed_results, mice_flows, core_num, strategies, mode):
+    packets_processed = []
+    packets_dropped = []
+    packets_not_rx_by_os = []
+    packets_filtered_by_xdp = []
+    missed_metric = []
+
+    if mode == "signatures":
+        baseline_set = parsed_results["baseline"]["unique_signatures"]
+    else:
+        baseline_set = parsed_results["baseline"]["unique_alerts"]
+        baseline_alerts_count = len(baseline_set)
+
+    for strategy in strategies:
+        data = parsed_results[mice_flows][core_num][strategy][0]
+        percentage_packets_processed = (int(data["packets_rx_by_suricata"]) - int(data["drops"])) / int(data["tx_packets"]) * 100
+        packets_processed.append(percentage_packets_processed)
+
+        percentage_packets_dropped = int(data["drops"]) / int(data["tx_packets"]) * 100
+        packets_dropped.append(percentage_packets_dropped)
+
+        percentage_packets_not_rx_by_os = (int(data["tx_packets"]) - int(data["rx_packets"])) / int(data["tx_packets"]) * 100
+        packets_not_rx_by_os.append(percentage_packets_not_rx_by_os)
+
+        if "no_sampling" in strategy:
+            percentage_packets_filtered_by_xdp = 0
+            packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
+        else:
+            percentage_packets_filtered_by_xdp = (int(data["rx_packets"]) - int(data["packets_rx_by_suricata"])) / int(data["tx_packets"]) * 100
+            packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
+
+        if mode == "signatures":
+            non_baseline_set = data["unique_signatures"]
+            missed_count = len(baseline_set - non_baseline_set)
+            missed_metric.append(missed_count)
+        else:
+            non_baseline_set = data["unique_alerts"]
+            missed_count = len(baseline_set - non_baseline_set)
+            percentage_missed = (missed_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
+            missed_metric.append(percentage_missed)
+
+    return {
+        "packets_processed": packets_processed,
+        "packets_dropped": packets_dropped,
+        "packets_not_rx_by_os": packets_not_rx_by_os,
+        "packets_filtered_by_xdp": packets_filtered_by_xdp,
+        "missed_metric": missed_metric,
+        "baseline_set": baseline_set
+    }
+
+def _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode="signatures"):
+    ax.bar(x, metrics["packets_processed"], color="#59a14f", alpha=0.8, label='Packets Processed')
+    ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
+    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#f28e2b", alpha=0.8, label='Packets Filtered by XDP')
+    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], color="#FA230C", alpha=0.8, label='Packets Not RX by OS')
+    
+    ax.set_ylabel('Packets (%)', color='black')
+    ax.set_ylim(0, 105)
+    ax.tick_params(axis='y', labelcolor='black')
+    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+
+    ax2.plot(x, metrics["missed_metric"], color='red', marker='o', linewidth=2, markersize=8)
+    ax2.set_ylabel(f'Missed {mode.capitalize()} '+"%" if mode == "alerts" else "", color='red')
+    if mode == "signatures":
+        ax2_y_ticks = set(metrics["missed_metric"]) | set([0])
+        ax2.set_yticks(sorted(ax2_y_ticks))
+        ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}, Baseline Signatures: {len(metrics["baseline_set"])}')
+    else:
+        ax2.set_ylim(0, 105)
+        ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}')
+
+    ax2.tick_params(axis='y', labelcolor='red')
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(strategies_names)
+    ax.grid(True, alpha=0.3, axis='y')
+    
+def plot_packets_processed_and_missed(parsed_results, output_folder, mode="signatures"):
     for mice_flows in sorted(parsed_results.keys()):
         if mice_flows == "baseline":
             continue
-        
-        
+
         for core_num in sorted(parsed_results[mice_flows].keys()):
             fig, ax = plt.subplots(figsize=(10, 6))
-            
-            strategies = sorted(parsed_results[mice_flows][core_num].keys(), 
-                              key=lambda s: (0 if s == "no_sampling" else 
-                                           1 if "flow_sample_1000" in s else 
-                                           2 if "flow_sample_500" in s else 
-                                           3 if "flow_sample_100" in s else 4))
-            
-            x = np.arange(len(strategies))
-            strategies_names = []
-            for strategy in strategies:
-                if strategy == "no_sampling":
-                    strategies_names.append("No Sampling")
-                elif "flow_sample" in strategy:
-                    split_text = strategy.split("_")
-                    n = split_text[-2]
-                    t = split_text[-1]
-                    strategies_names.append(f"Flow Sample\nN={n},T={t}s")
-                elif "packet_sample" in strategy:
-                    split_text = strategy.split("_")
-                    n = split_text[-2]
-                    t = split_text[-1]
-                    strategies_names.append(f"Packet Sample\nN={n},T={t}s")
-                else:
-                    strategies_names.append(strategy.replace("_", " ").title())
-            
-            packets_processed = []
-            packets_dropped = []
-            missed_signatures = []
-            baseline_signatures = parsed_results["baseline"]["unique_signatures"]
-            
-            for strategy in strategies:
-                data = parsed_results[mice_flows][core_num][strategy][0]
-                percentage_packets_processed = (int(data["packets_rx_by_suricata"]) - int(data["drops"])) / int(data["tx_packets"]) * 100
-                packets_processed.append(percentage_packets_processed)
-                
-                percentage_packets_dropped = int(data["drops"]) / int(data["tx_packets"]) * 100
-                packets_dropped.append(percentage_packets_dropped)
 
-                non_baseline_signatures = data["unique_signatures"]
-                missed_sig_count = len(baseline_signatures - non_baseline_signatures)
-                missed_signatures.append(missed_sig_count)
-     
-            ax.bar(x, packets_processed, color="blue", alpha=0.7, label='Packets Processed')
-            ax.bar(x, packets_dropped, bottom=packets_processed, color="sandybrown", alpha=0.7, label='Packets Dropped by Suricata')
-            ax.set_ylabel('Packets (%)', color='black')
-            ax.set_ylim(0, 105)
-            ax.tick_params(axis='y', labelcolor='black')
-            ax.legend(loc='upper left')
-            
+            strategies, strategies_names = get_strategies_and_names(parsed_results, mice_flows, core_num)
+            x = np.arange(len(strategies))
+            metrics = compute_metrics(parsed_results, mice_flows, core_num, strategies, mode)
+
             ax2 = ax.twinx()
-            ax2.plot(x, missed_signatures, color='red', marker='o', linewidth=2, markersize=8, label='Missed Signatures')
-            ax2.set_ylabel('Missed Signatures', color='red')
-            ax2_y_ticks = set(missed_signatures) | set([0])  # Ensure 0 is included in the y-ticks
-            ax2.set_yticks(sorted(ax2_y_ticks))
-            ax2.tick_params(axis='y', labelcolor='red')
-            
-            ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}, Baseline Signatures: {len(baseline_signatures)}')
-            ax.set_xticks(x)
-            ax.set_xticklabels(strategies_names)
-            ax.grid(True, alpha=0.3, axis='y')
-            
-            plt.tight_layout()
-            
             final_output_folder = os.path.join(output_folder, core_num+"_cores")
             os.makedirs(final_output_folder, exist_ok=True)
-            output_path = os.path.join(final_output_folder, f'packets_and_signatures_{mice_flows}_{core_num}.png')
+            if mode == "signatures":
+                _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
+                output_path = os.path.join(final_output_folder, f'packets_and_signatures_{mice_flows}_{core_num}.png')
+            else:
+                _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
+                output_path = os.path.join(final_output_folder, f'packets_and_alerts_{mice_flows}_{core_num}.png')
+
+            plt.tight_layout()
             plt.savefig(output_path)
             plt.close()
 
-
-def plot_packets_processed_and_missed_alerts(parsed_results, output_folder):
+def plot_cpu_usage(parsed_results, output_folder):
+    plt.rcParams['font.size'] = 18
+    markers = {"10": "o", "100": "*", "1000": "x"}
+    colors = {"25":"royalblue", "50":"darkorange", "75":"darkgreen", "100":"firebrick"}
+    
     for mice_flows in sorted(parsed_results.keys()):
         if mice_flows == "baseline":
             continue
-        
-        for core_num in sorted(parsed_results[mice_flows].keys()):
-            fig, ax = plt.subplots(figsize=(10, 6))
-            
-            strategies = sorted(parsed_results[mice_flows][core_num].keys(), 
-                              key=lambda s: (0 if s == "no_sampling" else 
-                                           1 if "flow_sample_1000" in s else 
-                                           2 if "flow_sample_500" in s else 
-                                           3 if "flow_sample_100" in s else 4))
-            
-            x = np.arange(len(strategies))
-            strategies_names = []
-            for strategy in strategies:
-                if strategy == "no_sampling":
-                    strategies_names.append("No Sampling")
-                elif "flow_sample" in strategy:
-                    split_text = strategy.split("_")
-                    n = split_text[-2]
-                    t = split_text[-1]
-                    strategies_names.append(f"Flow Sample\nN={n},T={t}s")
-                elif "packet_sample" in strategy:
-                    split_text = strategy.split("_")
-                    n = split_text[-2]
-                    t = split_text[-1]
-                    strategies_names.append(f"Packet Sample\nN={n},T={t}s")
-                else:
-                    strategies_names.append(strategy.replace("_", " ").title())
-            
-            packets_processed = []
-            packets_dropped = []
-            missed_alerts = []
-            baseline_alerts = parsed_results["baseline"]["unique_alerts"]
-            baseline_alerts_count = len(baseline_alerts)
-            
-            for strategy in strategies:
-                data = parsed_results[mice_flows][core_num][strategy][0]
-                percentage_packets_processed = (int(data["packets_rx_by_suricata"]) - int(data["drops"])) / int(data["tx_packets"]) * 100
-                packets_processed.append(percentage_packets_processed)
-                
-                percentage_packets_dropped = int(data["drops"]) / int(data["tx_packets"]) * 100
-                packets_dropped.append(percentage_packets_dropped)
 
-                non_baseline_alerts = data["unique_alerts"]
-                missed_alerts_count = len(baseline_alerts - non_baseline_alerts)
-                percentage_missed_alerts = (missed_alerts_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
-                missed_alerts.append(percentage_missed_alerts)
-     
-            ax.bar(x, packets_processed, color="blue", alpha=0.7, label='Packets Processed')
-            ax.bar(x, packets_dropped, bottom=packets_processed, color="sandybrown", alpha=0.7, label='Packets Dropped by Suricata')
-            ax.set_ylabel('Packets (%)', color='black')
-            ax.set_ylim(0, 105)
-            ax.tick_params(axis='y', labelcolor='black')
-            ax.legend(loc='upper left')
-            
-            ax2 = ax.twinx()
-            ax2.plot(x, missed_alerts, color='red', marker='o', linewidth=2, markersize=8, label='Missed Alerts (%)')
-            ax2.set_ylabel('Missed Alerts (%)', color='red')
-            ax2.set_ylim(0, 105)
-            ax2.tick_params(axis='y', labelcolor='red')
-            
-            ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}')
-            ax.set_xticks(x)
-            ax.set_xticklabels(strategies_names)
-            ax.grid(True, alpha=0.3, axis='y')
-            
+        for core_num in sorted(parsed_results[mice_flows].keys()):
+
+            subset_df = parsed_results[mice_flows][core_num]
+            # For each strategy, plot the timeline of avg CPU usage per second
+            fig, ax = plt.subplots(figsize=(12, 6))
+            for strategy in subset_df:
+                runs = subset_df[strategy]
+                # Each run is a dict with 'cpu_usage' key
+                # Collect all runs' cpu_usage lists
+                cpu_usages_all_runs = [run['cpu_usage'] for run in runs if run['cpu_usage']]
+                if not cpu_usages_all_runs:
+                    continue
+                # Find the minimum length among all runs to align them
+                min_len = min(len(run) for run in cpu_usages_all_runs)
+                # Truncate all runs to min_len and compute mean per second
+                avg_cpu_usage_per_second = [
+                    np.mean([run[i] for run in cpu_usages_all_runs]) for i in range(min_len)
+                ]
+                ax.plot(avg_cpu_usage_per_second, label=strategy.replace('_', ' ').title())
+            ax.set_xlabel('Time (s)')
+            ax.set_ylabel('Avg CPU Usage (%)')
+            ax.set_title(f'CPU Usage Timeline - Mice Flows: {mice_flows}, Cores: {core_num}')
+            ax.legend()
             plt.tight_layout()
-            
             final_output_folder = os.path.join(output_folder, core_num+"_cores")
             os.makedirs(final_output_folder, exist_ok=True)
-            output_path = os.path.join(final_output_folder, f'packets_and_alerts_{mice_flows}_{core_num}.png')
+            output_path = os.path.join(final_output_folder, f'cpu_usage_timeline_{mice_flows}_{core_num}.png')
             plt.savefig(output_path)
             plt.close()
-
-
-
 
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
@@ -436,8 +473,10 @@ def main():
 
     args = parser.parse_args()
     parsed_results = parse_folders(args.input_folder)
-    plot_packets_processed_and_missed_signatures(parsed_results, args.output_folder)
-    plot_packets_processed_and_missed_alerts(parsed_results, args.output_folder)
+    plot_packets_processed_and_missed(parsed_results, args.output_folder, mode="signatures")
+    plot_packets_processed_and_missed(parsed_results,  args.output_folder, mode="alerts")
+    plot_cpu_usage(parsed_results, args.output_folder)
+
 
 if __name__ == '__main__':
     main()

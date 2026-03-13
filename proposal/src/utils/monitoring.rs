@@ -3,12 +3,12 @@ use sysinfo::System;
 
 use std::fs::File;
 
-pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str) -> i64 {
+pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, old_drop_count: &i64) -> (i64, i64) {
     let stats_file = format!("{}/stats.log", suricata_folder);
 
     if let Ok(file) = File::open(&stats_file) {
-        let mut packets = -1;
-        let mut drops = -1;
+        let mut packets = 0;
+        let mut drops = 0;
 
         let file = BufReader::new(file);
         let mut lines: Vec<String> = file.lines().filter_map(|line| line.ok()).collect();
@@ -32,12 +32,19 @@ pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str) -> i6
                 }
             }
         }
-        return (100*drops)/packets;
+
+        if packets <= 0 {
+            return (0, 0);
+        }
+
+        let new_drops = drops - *old_drop_count;
+        println!("Packets captured by Suricata: {}, Packets dropped by Suricata: {}, New drops: {}", packets, drops, new_drops);
+        return ((100*new_drops)/packets, drops);
     } else {
         println!("Failed to open {}", stats_file);
     }
 
-    return -1;
+    return (0, 0);
 
 }
 

@@ -18,21 +18,24 @@ trex_folder="/opt/trex/v3.08/"
 pktgen_folder="/home/hbeckerbrum/installed_from_source/Pktgen-DPDK/"
 pcaps_folder=$pktgen_folder/pcap/
 ebpf_sampling_folder="/home/hbeckerbrum/NIDS_project/sampling/"
+proposal_folder="/home/hbeckerbrum/NIDS_project/proposal/"
 
 pktgen_script=$source_folder/../etc/pktgen/pcaps.lua
 config=$source_folder/../etc/config/suricata_af_packet.yaml
 ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
 # Cores setup
-suricata_management_core="7-10"
-suricata_threads=(8) #(8 16 32)
-pktgen_cores="0-4"
-pktgen_tx_cores="1:4"
-trex_cores="5-8"
-xdp_core="11"
-rx_nic_cores_num=38
-rx_nic_cores="10-47"
 
+tcpreplay_cores="1-4"
+trex_cores="1-8"
+
+rx_nic_cores="10-47"
+rx_nic_cores_num=38
+
+xdp_core="9"
+
+suricata_management_core="9-10"
+suricata_threads=(8) #(8 16 32)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
@@ -41,30 +44,31 @@ loops=1
 time_to_monitor=80
 time_to_run=60
 rate=60
-stategies=("no_sampling" "flow_sample" "packet_sample")
+stategies=("no_sampling" "proposal" "flow_sample" "packet_sample")
 
 # Small Elephants
-elephant_flows=(10000)
-mice_flows_values=(100000)
+# elephant_flows=(10000)
+# mice_flows_values=(100000)
 
 # Big elephants
-# elephant_flows=(10)
-# mice_flows_values=(1000 10000 100000) #(1000 10000 100000)
+elephant_flows=(10)
+mice_flows_values=(1000 10000 100000)
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Ruleset: $ruleset; config: $config;\n"
 for threads in "${suricata_threads[@]}"; do
     suricata_thread_range="11-$(($threads + 10))"
-    suricata_cores_range="7-$(($threads + 10))"
+    suricata_cores_range="9-$(($threads + 10))"
 
     sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for mice_flows in "${mice_flows_values[@]}"; do
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"flow_sample"* ]]; then
+            if [[ $sampling_mode != *"proposal"* ]]; then # && $sampling_mode != *"packet_sample"* ]]; then
                 continue
             fi
+            unset sampling_config_file
 
             if [[ $sampling_mode == *"flow_sample"* ]]; then
                 sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
@@ -77,26 +81,26 @@ for threads in "${suricata_threads[@]}"; do
                 config_name="${config_base#*_}"
 
                 output_folder_final="$output_folder"/"$pcap_name"/"$mice_flows"_mice/"$threads""_cores"/$sampling_mode/"loop_$i/"
-                if [[ $sampling_mode == "baseline" ]]; then
-                    output_folder_final="$output_folder"/"$pcap_name"/"$mice_flows"_mice/$sampling_mode/
-                fi
-
                 if [[ "$0" != /* ]]; then
                     output_folder_final="$source_folder"/"$output_folder_final"
                 fi
                 mkdir -p "$output_folder_final"
                 sed -i "s|output_folder = .*|output_folder = \"$output_folder_final\"|" $pktgen_script
 
-                if [[ -v sampling_config_file && $sampling_mode != *"no_sampling"* ]]; then
+                if [[ -v sampling_config_file ]]; then
                     cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
                     sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                    sampling_pid=$!
+                elif [[ $sampling_mode == *"proposal"* ]]; then
+                    cargo build --manifest-path $proposal_folder/Cargo.toml
+                    sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range  > "$output_folder_final"/proposal.log 2>&1 &
                     sampling_pid=$!
                 fi
 
                 sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' -
                 echo "Setting up TCPReplay..." 
-                bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $pktgen_cores $tx_interface $output_folder_final &
+                bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface $output_folder_final &
 
                 echo "Configuring TRex..." 
                 cd $trex_folder
@@ -126,12 +130,15 @@ for threads in "${suricata_threads[@]}"; do
                 sudo kill -INT $trex_pid
                 sudo rm -rf /dev/hugepages/*
                 sudo rm -rf /mnt/huge/*
-                if [[ -v sampling_config_file && $sampling_mode != *"no_sampling"* ]]; then
+
+                if [[ -v sampling_pid ]]; then
+                    echo "Stopping sampling process..."
                     sudo kill -INT $sampling_pid
                 fi
 
                 sleep 5
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
+                exit
             done
         done    
     done

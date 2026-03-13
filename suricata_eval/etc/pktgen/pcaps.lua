@@ -4,7 +4,7 @@ require "Pktgen"
 
 port = 0
 time_to_run = 8
-output_folder = "/home/hbeckerbrum/NIDS_project/suricata_eval/scripts/../results/scenario_with_smaller_elephants///100000_mice/8_cores/flow_sample/loop_1/"
+output_folder = "/home/hbeckerbrum/NIDS_project/suricata_eval/scripts/../results/proposal/big_elephants///1000_mice/8_cores/proposal/loop_1/"
 
 pktgen.pcap(port, "on");
 pktgen.set(port, "rate", 0.5) --50
