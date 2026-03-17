@@ -54,7 +54,7 @@ def process_alert(alert, alerts_already_seen, total_critical_alerts):
 
     signature_key = alert_data.get("gid", "") + alert_data.get("signature_id", "") + alert_data.get("rev", "")
     if signature_key in alerts_already_seen[flow_id]:
-        return None, None, None, total_critical_alerts
+        return None, None, None, signature_key, total_critical_alerts
     
     alerts_already_seen[flow_id].add(signature_key)
     pkts_toserver = flow_data.get("pkts_toserver", 0)
@@ -63,7 +63,7 @@ def process_alert(alert, alerts_already_seen, total_critical_alerts):
     packet_num_in_flow = pkts_toserver + pkts_toclient
     severity = alert_data.get("severity", "unknown")
 
-    return flow_id, packet_num_in_flow, severity, total_critical_alerts
+    return flow_id, packet_num_in_flow, severity, signature_key, total_critical_alerts
 
 
 def parse_suricata_eve(suricata_eve):
@@ -81,10 +81,14 @@ def parse_suricata_eve(suricata_eve):
                     for line in f.readlines():
                         line_dict = json.loads(line)
                         if line_dict.get("event_type") == "alert":
-                           total_alerts+=1
-                           flow_id, packet_num_in_flow, severity, total_critical_alerts = process_alert(line_dict, alerts_already_seen, total_critical_alerts)
-                           if flow_id and flow_id not in alerts:
+                            total_alerts+=1
+                            flow_id, packet_num_in_flow, severity, signature, total_critical_alerts = process_alert(line_dict, alerts_already_seen, total_critical_alerts)
+                            if flow_id and flow_id not in alerts:
                                 alerts[flow_id] = (packet_num_in_flow, severity)
+
+                            if packet_num_in_flow and int(packet_num_in_flow) > 100:
+                                print("Pcap folder:", pcap_folder)
+                                print(f"Alert in flow {flow_id} at packet {packet_num_in_flow} with signature {signature} and severity {severity}")
 
                         elif line_dict.get("event_type") == "flow":
                             flow_id, bytes_in_flow, packets_in_flow = process_flow(line_dict)

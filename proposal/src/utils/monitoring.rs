@@ -33,7 +33,7 @@ pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, prev_
             }
         }
 
-        if total_packets == 0 {
+        if total_packets == 0 || total_packets == *prev_packet_count {
             return None;
         }
 
@@ -42,6 +42,7 @@ pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, prev_
         if *prev_packet_count > 0u64 {
             println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
         }
+
         println!("  New packets: {}, New drops: {}, Drop percentage: {}%", new_packets, new_drops, (100*new_drops)/new_packets);
         return Some(((100*new_drops)/new_packets, new_packets, new_drops));
     } else {

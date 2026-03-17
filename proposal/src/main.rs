@@ -106,8 +106,7 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
     let mut problematic_flows = BTreeSet::<BTreeNode>::new();
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         for key in map.keys() {
-            if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-                let value = value.unwrap();
+            if let Ok(Some(value)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 if value.is_empty() == false && value.len() >= 12 {
                     let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
                     let percentage = (packet_count as f64 / total_packets as f64) * 100.0;

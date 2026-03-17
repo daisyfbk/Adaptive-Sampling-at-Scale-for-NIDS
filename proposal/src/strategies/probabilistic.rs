@@ -54,6 +54,7 @@ impl ProbabilisticSampling {
 
     pub fn increase_sampling(&mut self, flows_ordered_by_size: &BTreeSet<BTreeNode>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
 
+        println!("Number of flows currently being sampled: {}. Current traffic percentage being sampled: {:.2}%.", self.flows_to_sample.len(), flows_ordered_by_size.iter().filter(|node| self.flows_to_sample.contains(&node.flow_key)).map(|node| node.percentage).sum::<f64>());
         /* Hard start for when there are dropped packets */
         if hard_start {
             while self.k < MAX_K {
@@ -66,6 +67,7 @@ impl ProbabilisticSampling {
         let mut flow_percent_used = 0.0;
         println!("Increasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
+            let mut count: u32 = 0;
             for node in flows_ordered_by_size.iter().rev() {
                 let key = node.flow_key.clone();
                 flow_percent_used += node.percentage;
@@ -81,19 +83,19 @@ impl ProbabilisticSampling {
 
                 self.flows_to_sample.insert(key.clone());
                 
-                println!("Increasing sampling for flow {:?} with percentage of traffic {}% to {}%", key, node.percentage, percent_to_sample as f64 / SCALE as f64 * 100.0);
                 if self.sampling_rate_history.contains_key(&key) {
                     if let Some(last_entry) = self.sampling_rate_history.get(&key).unwrap().last() {
-                        if last_entry.0 == self.times_k_was_increased {
-                            continue; // Skip if we already have an entry for this flow with the current times_k_was_increased
+                        if last_entry.0 != self.times_k_was_increased {
+                            self.sampling_rate_history.get_mut(&key).unwrap().push((self.times_k_was_increased, percent_to_sample));
                         }
                     }
-                    self.sampling_rate_history.get_mut(&key).unwrap().push((self.times_k_was_increased, percent_to_sample));
                 } else {
                     self.sampling_rate_history.insert(key.clone(), vec![(self.times_k_was_increased, percent_to_sample)]);
                 }
 
+                count += 1;
                 if flow_percent_used >= self.traffic_threshold_percentage {
+                    println!("{} flows are being sampled, covering {:.2}% of the traffic.", count, flow_percent_used);
                     break;
                 }
             }
@@ -156,7 +158,7 @@ impl ProbabilisticSampling {
                     sampling_config.extend_from_slice(&latest_entry.1.to_le_bytes());
                     sampling_config.extend_from_slice(&SCALE.to_le_bytes());
                     sampling_map.update(flow_key, &sampling_config, libbpf_rs::MapFlags::ANY).expect("Failed to update flows_to_sample map");
-                    println!("Decreasing sampling for flow {:?} to {}%", flow_key, latest_entry.1 as f64 / SCALE as f64 * 100.0);
+                    // println!("Decreasing sampling for flow {:?} to {}%", flow_key, latest_entry.1 as f64 / SCALE as f64 * 100.0);
                 } else {
                     self.sampling_rate_history.remove(flow_key).expect("Failed to delete flow from flows_to_sample map");
                 }

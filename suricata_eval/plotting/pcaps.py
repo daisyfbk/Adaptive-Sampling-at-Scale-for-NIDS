@@ -109,20 +109,15 @@ def parse_xdp_log(path, name="sampling.log"):
           
     return packets_rx
 
-def parse_pktgen_log(path):
+def parse_pktgen_log(path, name="pktgen.log"):
     total_packets = 0
-    for file in os.listdir(path):
-        if file.endswith(".txt"):
-            pktgen_log_path = os.path.join(path, file)
-            packets_sent = 0
-            if os.path.exists(pktgen_log_path):
-                with open(pktgen_log_path, 'r') as f:
-                    for line in f:
-                        if "opackets" in line:
-                            packets_sent = line.split(":")[1].strip()
-                            break
-
-                total_packets += int(packets_sent)
+    pktgen_log_path = os.path.join(path, name)
+    if os.path.exists(pktgen_log_path):
+        with open(pktgen_log_path, 'r') as f:
+            for line in f:
+                if "opackets" in line:
+                    total_packets = int(line.split(":")[1].strip())
+                    break
    
     return total_packets
 
@@ -145,21 +140,16 @@ def parse_tcpreplay(path):
 
 def parse_trex_log(path):
     packets_sent = 0
-    elephants_packets = 0
-    mice_packets = 0
-    
     trex_log_path = os.path.join(path, "trex.log")
     if os.path.exists(trex_log_path):
         with open(trex_log_path, 'r') as f:
             try:
                 data = json.load(f)
                 packets_sent = data["total"]["opackets"]
-                elephants_packets = data["flow_stats"]["0"]["tx_pkts"]["total"]
-                mice_packets = data["flow_stats"]["1"]["tx_pkts"]["total"]
             except json.JSONDecodeError:
                 print(f"Error decoding JSON from {trex_log_path}")
 
-    return int(packets_sent), int(elephants_packets), int(mice_packets)
+    return int(packets_sent)
 
 def parse_cpu_usage_log(path):
     cpu_usage_list = []
@@ -205,7 +195,7 @@ def process_baseline(input_folder, parsed_results):
         }
         parsed_results[strategy] = result_loop
 
-def process_non_baseline(input_folder, mice_flows, cores, parsed_results):
+def process_non_baseline(input_folder, mice_flows, cores, parsed_results, no_mice_flows):
     core_num = cores.split("_")[0]
     cores_path = os.path.join(input_folder, cores)
     for strategy in os.listdir(cores_path):
@@ -223,10 +213,14 @@ def process_non_baseline(input_folder, mice_flows, cores, parsed_results):
             for loop_folder in os.listdir(strategy_path):
                 final_folder_path = os.path.join(strategy_path, loop_folder)
                 
-                trex_tx_packets, trex_elephants_packets, trex_mice_packets = parse_trex_log(final_folder_path)
+                if no_mice_flows:
+                    background_tx = parse_pktgen_log(final_folder_path)
+                else:
+                    background_tx = parse_trex_log(final_folder_path)
+
                 total_tx_packets = parse_tcpreplay(final_folder_path)
-                if trex_tx_packets > 0:
-                    total_tx_packets += trex_tx_packets
+                if background_tx > 0:
+                    total_tx_packets += background_tx
                 
                 rx_packets = parse_rx_log(final_folder_path)
                 packets, alerts = parse_suricata_log(final_folder_path)
@@ -252,7 +246,7 @@ def process_non_baseline(input_folder, mice_flows, cores, parsed_results):
                 }
                 parsed_results[mice_flows][core_num][strategy].append(result_loop)
              
-def parse_folders(input_folder):
+def parse_folders(input_folder, no_mice_flows):
     parsed_results = {}
     for mice_flows in os.listdir(input_folder):
         if not os.path.isdir(os.path.join(input_folder, mice_flows)):
@@ -262,10 +256,14 @@ def parse_folders(input_folder):
             process_baseline(input_folder, parsed_results)
         else:
             cores_folder = os.path.join(input_folder, mice_flows)
+            if no_mice_flows:
+                cores_folder = input_folder
+                mice_flows = "no_mice_flows"
+
             for cores in os.listdir(cores_folder):
-                process_non_baseline(cores_folder, mice_flows, cores, parsed_results)
+                process_non_baseline(cores_folder, mice_flows, cores, parsed_results, no_mice_flows)
 
-
+            
     # Check alerts not in baseline strategy   
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
@@ -332,7 +330,7 @@ def compute_metrics(parsed_results, mice_flows, core_num, strategies, mode):
     packets_dropped = []
     packets_not_rx_by_os = []
     packets_filtered_by_xdp = []
-    missed_metric = []
+    found_attacks = []
 
     if mode == "signatures":
         baseline_set = parsed_results["baseline"]["unique_signatures"]
@@ -360,24 +358,24 @@ def compute_metrics(parsed_results, mice_flows, core_num, strategies, mode):
 
         if mode == "signatures":
             non_baseline_set = data["unique_signatures"]
-            missed_count = len(baseline_set - non_baseline_set)
-            missed_metric.append(missed_count)
+            found_count = len(non_baseline_set & baseline_set)
+            found_attacks.append(found_count)
         else:
             non_baseline_set = data["unique_alerts"]
-            missed_count = len(baseline_set - non_baseline_set)
-            percentage_missed = (missed_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
-            missed_metric.append(percentage_missed)
+            found_count = len(non_baseline_set & baseline_set)
+            percentage_correct = (found_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
+            found_attacks.append(percentage_correct)
 
     return {
         "packets_processed": packets_processed,
         "packets_dropped": packets_dropped,
         "packets_not_rx_by_os": packets_not_rx_by_os,
         "packets_filtered_by_xdp": packets_filtered_by_xdp,
-        "missed_metric": missed_metric,
+        "found_attacks": found_attacks,
         "baseline_set": baseline_set
     }
 
-def _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode="signatures"):
+def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode="signatures"):
     ax.bar(x, metrics["packets_processed"], color="#59a14f", alpha=0.8, label='Packets Processed')
     ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
     ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#f28e2b", alpha=0.8, label='Packets Filtered by XDP')
@@ -388,23 +386,26 @@ def _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mi
     ax.tick_params(axis='y', labelcolor='black')
     ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
 
-    ax2.plot(x, metrics["missed_metric"], color='red', marker='o', linewidth=2, markersize=8)
-    ax2.set_ylabel(f'Missed {mode.capitalize()} '+"%" if mode == "alerts" else "", color='red')
+    ax2.plot(x, metrics["found_attacks"], color='green', marker='o', linewidth=2, markersize=8)
+    ax2.set_ylabel(f'Correct {mode.capitalize()} '+"%" if mode == "alerts" else "", color='green')
     if mode == "signatures":
-        ax2_y_ticks = set(metrics["missed_metric"]) | set([0])
+        ax2.set_ylim(0, len(metrics["baseline_set"]) + 1)
+
+    if mode == "signatures":
+        ax2_y_ticks = set(metrics["found_attacks"]) | set([0])
         ax2.set_yticks(sorted(ax2_y_ticks))
         ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}, Baseline Signatures: {len(metrics["baseline_set"])}')
     else:
         ax2.set_ylim(0, 105)
         ax.set_title(f'Mice Flows: {mice_flows}, Cores: {core_num}')
 
-    ax2.tick_params(axis='y', labelcolor='red')
+    ax2.tick_params(axis='y', labelcolor='green')
 
     ax.set_xticks(x)
     ax.set_xticklabels(strategies_names)
     ax.grid(True, alpha=0.3, axis='y')
     
-def plot_packets_processed_and_missed(parsed_results, output_folder, mode="signatures"):
+def plot_packets_processed_and_found(parsed_results, output_folder, mode="signatures"):
     for mice_flows in sorted(parsed_results.keys()):
         if mice_flows == "baseline":
             continue
@@ -420,10 +421,10 @@ def plot_packets_processed_and_missed(parsed_results, output_folder, mode="signa
             final_output_folder = os.path.join(output_folder, core_num+"_cores")
             os.makedirs(final_output_folder, exist_ok=True)
             if mode == "signatures":
-                _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
+                _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
                 output_path = os.path.join(final_output_folder, f'packets_and_signatures_{mice_flows}_{core_num}.png')
             else:
-                _plot_packets_processed_and_missed(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
+                _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode)
                 output_path = os.path.join(final_output_folder, f'packets_and_alerts_{mice_flows}_{core_num}.png')
 
             plt.tight_layout()
@@ -473,11 +474,12 @@ def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
+    parser.add_argument('--no_mice_flows', action='store_true', help='Whether the input folder does not contain subfolders for different mice flows')
 
     args = parser.parse_args()
-    parsed_results = parse_folders(args.input_folder)
-    plot_packets_processed_and_missed(parsed_results, args.output_folder, mode="signatures")
-    plot_packets_processed_and_missed(parsed_results,  args.output_folder, mode="alerts")
+    parsed_results = parse_folders(args.input_folder, args.no_mice_flows)
+    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
+    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
     plot_cpu_usage(parsed_results, args.output_folder)
 
 
