@@ -303,9 +303,10 @@ def get_strategies_and_names(parsed_results, mice_flows, core_num):
             0 if s == "no_sampling" else
             1 if "packet_sample_100_0.01" in s else
             2 if "packet_sample_500_0.01" in s else
-            3 if "flow_sample_25_5" in s else 
-            4 if "flow_sample_50_2.5" in s else
-            5 if "flow_sample_100_1" in s else 6
+            3 if "packet_sample_1000_0.01" in s else
+            4 if "flow_sample_25_5" in s else 
+            5 if "flow_sample_50_2.5" in s else
+            6 if "flow_sample_100_1" in s else 7
         )
     )
     strategies_names = []
@@ -380,12 +381,14 @@ def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mic
     ax.bar(x, metrics["packets_processed"], color="#59a14f", alpha=0.8, label='Packets Processed')
     ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
     ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
-    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], color="#FA230C", alpha=0.8, label='Packets Not RX by OS')
+    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
     
     ax.set_ylabel('Packets (%)', color='black')
     ax.set_ylim(0, 105)
     ax.tick_params(axis='y', labelcolor='black')
-    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(1.05, 1), loc='upper left')
 
     ax2.plot(x, metrics["found_attacks"], color='green', marker='o', linewidth=2, markersize=8)
     ax2.set_ylabel(f'Correct {mode.capitalize()} '+"%" if mode == "alerts" else "", color='green')
@@ -403,7 +406,7 @@ def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mic
     ax2.tick_params(axis='y', labelcolor='green')
 
     ax.set_xticks(x)
-    ax.set_xticklabels(strategies_names, rotation=35, ha='center')
+    ax.set_xticklabels(strategies_names, rotation=40, ha='center')
     ax.grid(True, alpha=0.3, axis='y')
     
 def plot_packets_processed_and_found(parsed_results, output_folder, mode="signatures"):

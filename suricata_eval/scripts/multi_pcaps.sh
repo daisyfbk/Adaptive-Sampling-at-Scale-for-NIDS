@@ -49,7 +49,7 @@ flow_sample_configs=("100 1" "50 2.5" "25 5")
 packet_sample_configs=("1000 0.01" "500 0.01" "100 0.01")
 
 # Small Elephants
-elephant_flows=(10)
+elephant_flows=(0)
 mice_flows_values=(50000)
 
 # Big elephants
@@ -66,11 +66,9 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # $sampling_mode != *"flow_sample"* && 
-        if [[ $sampling_mode == *"flow_sample"* && $sampling_mode == *"packet_sample"* ]]; then
-            continue
-        fi
-        
+        # if [[ $sampling_mode != "packet_sample" ]]; then
+        #     continue
+        # fi
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
             sampling_configs=("${flow_sample_configs[@]}")
@@ -78,13 +76,22 @@ for threads in "${suricata_threads[@]}"; do
         elif [[ $sampling_mode == *"packet_sample"* ]]; then
             sampling_configs=("${packet_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
+        else
+            # For no_sampling and proposal, use a single dummy config
+            sampling_configs=("dummy")
+            unset sampling_config_file
         fi
-        
+
+        echo "Running sampling mode: $sampling_mode with Suricata threads: $threads\n"
         for sample_config in "${sampling_configs[@]}"; do
-            # Update the sampling config in the JSON configuration file
-            read -r packets window_size <<< "$sample_config"
-            sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
-            sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
+            # Update the sampling config in the JSON configuration file (only for sampling modes)
+            if [[ $sampling_mode == *"flow_sample"* || $sampling_mode == *"packet_sample"* ]]; then
+                read -r packets window_size <<< "$sample_config"
+                echo "Updating sampling config: packets=$packets, window_size=$window_size"
+
+                sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
+                sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
+            fi
 
             for mice_flows in "${mice_flows_values[@]}"; do
                 for i in $(seq 1 $loops); do
@@ -115,14 +122,13 @@ for threads in "${suricata_threads[@]}"; do
 
                     sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                     
-                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' -
                     echo "Setting up TCPReplay..." 
                     bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface $output_folder_final &
                     echo "Configuring TRex..." 
                     cd $trex_folder
                     sudo ./t-rex-64 -i  > "$output_folder_final"/trex_server.log 2>&1 &
                     trex_pid=$!
-                    sleep 10
+                    sleep 5
 
                     cd $source_folder
                     echo "Started mpstat"
@@ -130,7 +136,7 @@ for threads in "${suricata_threads[@]}"; do
                     echo "Setting up RX and TX monitors"
                     bash monitoring/if_monitor_no_netns.sh $suricata_interface $tx_interface $time_to_monitor "$output_folder_final" &
                     monitor_pid=$!
-                    sleep 2
+                    sleep 7
 
                     echo "Sending traffic with TRex..." 
                     python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flows -r "$rate""%" -l "$output_folder_final"/trex.log
