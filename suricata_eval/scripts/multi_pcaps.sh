@@ -30,7 +30,7 @@ trex_cores="1-8"
 rx_nic_cores="10-47"
 rx_nic_cores_num=38
 
-xdp_core="9"
+xdp_core="9-10"
 
 suricata_management_core="9-10"
 suricata_threads=(8) #(8 16 32)
@@ -44,8 +44,12 @@ time_to_run=60
 rate=60
 stategies=("no_sampling" "proposal" "flow_sample" "packet_sample") # Keep this order
 
+# Sampling configurations (packets window_size)
+flow_sample_configs=("100 1" "50 2.5" "25 5")
+packet_sample_configs=("1000 0.01" "500 0.01" "100 0.01")
+
 # Small Elephants
-elephant_flows=(0)
+elephant_flows=(10)
 mice_flows_values=(50000)
 
 # Big elephants
@@ -62,78 +66,96 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # if [[ $sampling_mode != *"no_sampling"* ]]; then # && $sampling_mode != *"packet_sample"* ]]; then
-        #     continue
-        # fi
-      
+        # $sampling_mode != *"flow_sample"* && 
+        if [[ $sampling_mode == *"flow_sample"* && $sampling_mode == *"packet_sample"* ]]; then
+            continue
+        fi
+        
+        # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
+            sampling_configs=("${flow_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
         elif [[ $sampling_mode == *"packet_sample"* ]]; then
+            sampling_configs=("${packet_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
         fi
+        
+        for sample_config in "${sampling_configs[@]}"; do
+            # Update the sampling config in the JSON configuration file
+            read -r packets window_size <<< "$sample_config"
+            sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
+            sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
 
-        for mice_flows in "${mice_flows_values[@]}"; do
-            for i in $(seq 1 $loops); do
-                config_base=$(basename "$config" .yaml)
-                config_name="${config_base#*_}"
+            for mice_flows in "${mice_flows_values[@]}"; do
+                for i in $(seq 1 $loops); do
+                    config_base=$(basename "$config" .yaml)
+                    config_name="${config_base#*_}"
 
-                output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/$sampling_mode/"loop_$i/"
-                if [[ "$0" != /* ]]; then
-                    output_folder_final="$source_folder"/"$output_folder_final"
-                fi
-                mkdir -p "$output_folder_final"
+                    output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/$sampling_mode/"loop_$i/"
+                    if [[ $sampling_mode == *"flow_sample"* ]]; then
+                        output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/"flow_sample_${packets}_${window_size}"/"loop_$i/"
+                    elif [[ $sampling_mode == *"packet_sample"* ]]; then
+                        output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/"packet_sample_${packets}_${window_size}"/"loop_$i/"
+                    fi
 
-                if [[ -v sampling_config_file ]]; then
-                    cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
-                    sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
-                    sampling_pid=$!
-                elif [[ $sampling_mode == *"proposal"* ]]; then
-                    cargo build --manifest-path $proposal_folder/Cargo.toml
-                    sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range  > "$output_folder_final"/proposal.log 2>&1 &
-                    sampling_pid=$!
-                fi
+                    if [[ "$0" != /* ]]; then
+                        output_folder_final="$source_folder"/"$output_folder_final"
+                    fi
+                    mkdir -p "$output_folder_final"
 
-                sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
-                
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' -
-                echo "Setting up TCPReplay..." 
-                bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface $output_folder_final &
-                echo "Configuring TRex..." 
-                cd $trex_folder
-                sudo ./t-rex-64 -i  > "$output_folder_final"/trex_server.log 2>&1 &
-                trex_pid=$!
-                sleep 10
+                    if [[ -v sampling_config_file ]]; then
+                        cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                        sampling_pid=$!
+                    elif [[ $sampling_mode == *"proposal"* ]]; then
+                        cargo build --manifest-path $proposal_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range  > "$output_folder_final"/proposal.log 2>&1 &
+                        sampling_pid=$!
+                    fi
 
-                cd $source_folder
-                echo "Started mpstat"
-                mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
-                echo "Setting up RX and TX monitors"
-                bash monitoring/if_monitor_no_netns.sh $suricata_interface $tx_interface $time_to_monitor "$output_folder_final" &
-                monitor_pid=$!
-                sleep 2
+                    sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+                    
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' -
+                    echo "Setting up TCPReplay..." 
+                    bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface $output_folder_final &
+                    echo "Configuring TRex..." 
+                    cd $trex_folder
+                    sudo ./t-rex-64 -i  > "$output_folder_final"/trex_server.log 2>&1 &
+                    trex_pid=$!
+                    sleep 10
 
-                echo "Sending traffic with TRex..." 
-                python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flows -r "$rate""%" -l "$output_folder_final"/trex.log
+                    cd $source_folder
+                    echo "Started mpstat"
+                    mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
+                    echo "Setting up RX and TX monitors"
+                    bash monitoring/if_monitor_no_netns.sh $suricata_interface $tx_interface $time_to_monitor "$output_folder_final" &
+                    monitor_pid=$!
+                    sleep 2
 
-                echo "Finished sending traffic"
-                echo "Waiting for monitor to finish..."
-                wait $monitor_pid
-                if [[ -f /usr/local/var/run/suricata.pid ]]; then
-                    echo "Stopping Suricata..."
-                    sudo kill -INT $(cat /usr/local/var/run/suricata.pid)
-                    sudo rm /usr/local/var/run/suricata.pid
-                fi
-                sudo kill -INT $trex_pid
-                sudo rm -rf /dev/hugepages/*
-                sudo rm -rf /mnt/huge/*
+                    echo "Sending traffic with TRex..." 
+                    python3 ../etc/trex/elephants_mice.py -d $time_to_run -e $elephant_flows -m $mice_flows -r "$rate""%" -l "$output_folder_final"/trex.log
 
-                if [[ -v sampling_pid ]]; then
-                    echo "Stopping sampling process..."
-                    sudo kill -INT $sampling_pid
-                fi
-                
-                sleep 5
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
+                    echo "Finished sending traffic"
+                    if [[ -f /usr/local/var/run/suricata.pid ]]; then
+                        echo "Stopping Suricata..."
+                        sudo kill -INT $(cat /usr/local/var/run/suricata.pid)
+                        sudo rm /usr/local/var/run/suricata.pid
+                    fi
+                    sudo kill -INT $trex_pid
+                    sudo rm -rf /dev/hugepages/*
+                    sudo rm -rf /mnt/huge/*
+
+                    if [[ -v sampling_pid ]]; then
+                        echo "Stopping sampling process..."
+                        sudo kill -INT $sampling_pid
+                    fi
+
+                    echo "Waiting for monitor to finish..."
+                    wait $monitor_pid
+                    
+                    sleep 5
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
+                done
             done
         done    
     done

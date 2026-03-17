@@ -7,7 +7,7 @@ use libbpf_rs::MapCore;
 use crate::utils::btree_node::BTreeNode;
 
 const MIN_K: u32 = 10;
-const MAX_K: u32 = 1032;
+const MAX_K: u32 = 8200;
 
 const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
@@ -53,7 +53,6 @@ impl ProbabilisticSampling {
     }
 
     pub fn increase_sampling(&mut self, flows_ordered_by_size: &BTreeSet<BTreeNode>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
-
         println!("Number of flows currently being sampled: {}. Current traffic percentage being sampled: {:.2}%.", self.flows_to_sample.len(), flows_ordered_by_size.iter().filter(|node| self.flows_to_sample.contains(&node.flow_key)).map(|node| node.percentage).sum::<f64>());
         /* Hard start for when there are dropped packets */
         if hard_start {
@@ -65,6 +64,9 @@ impl ProbabilisticSampling {
 
         /* Updating flows_to_sample map with a sampling rate bigger than the one used before */
         let mut flow_percent_used = 0.0;
+        let mut flow_sizes_in_pkts: Vec<u64> = Vec::new();
+        let mut node_percentage:  Vec<f64> = Vec::new();
+        let mut sampling_percentage: Vec<f64> = Vec::new();
         println!("Increasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
             let mut count: u32 = 0;
@@ -80,6 +82,11 @@ impl ProbabilisticSampling {
                     println!("Failed to update flows_to_sample map for flow {:?} with error: {:?}", key, e);
                     continue;
                 }
+                
+                let float_percent_to_sample = percent_to_sample as f64 / SCALE as f64 * 100.0;
+                node_percentage.push(node.percentage);
+                sampling_percentage.push(float_percent_to_sample);
+                flow_sizes_in_pkts.push(node.num_packets);
 
                 self.flows_to_sample.insert(key.clone());
                 
@@ -99,6 +106,7 @@ impl ProbabilisticSampling {
                     break;
                 }
             }
+            println!("Avg node percentage: {:.6}%. Avg sampling percentage: {:.6}%. Avg flow size in packets: {:.2}", node_percentage.iter().sum::<f64>() / node_percentage.len() as f64, sampling_percentage.iter().sum::<f64>() / sampling_percentage.len() as f64, flow_sizes_in_pkts.iter().sum::<u64>() as f64 / flow_sizes_in_pkts.len() as f64);
         }
         self.increase_k();
     }
@@ -117,6 +125,7 @@ impl ProbabilisticSampling {
 
         if hard_stop {
             self.hard_start = false;
+            self.k = MAX_K
         }
 
         println!("Decreasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);

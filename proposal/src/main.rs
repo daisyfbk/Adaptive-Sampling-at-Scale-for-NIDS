@@ -39,7 +39,7 @@ const DECREASE_CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshol
 const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 2500; // in milliseconds
 const DROPPED_PACKETS_THRESHOLD: u64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
 
-const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 80.0; // Example threshold for identifying problematic flows
+const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 90.0; // Example threshold for identifying problematic flows
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -110,7 +110,7 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
                 if value.is_empty() == false && value.len() >= 12 {
                     let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
                     let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
-                    problematic_flows.insert(BTreeNode { percentage, flow_key: key.clone() });
+                    problematic_flows.insert(BTreeNode { percentage, num_packets: packet_count as u64, flow_key: key.clone() });
                 }
             }
         } 

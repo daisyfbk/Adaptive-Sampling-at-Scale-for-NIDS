@@ -8,7 +8,7 @@ cores=$2
 interface=$3
 output_folder=$4
 
-sleep_time=12
+sleep_time=20
 for pcap in $pcap_folder/*.pcap; do
     pcap_name=$(basename "$pcap" .pcap)
 

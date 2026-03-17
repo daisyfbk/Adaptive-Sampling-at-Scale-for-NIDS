@@ -68,8 +68,7 @@ def parse_eve_json(path):
                     reversed_flow_five_tuple = f"{parsed_line.get('dest_ip', '')}:{parsed_line.get('dest_port', '')} -> {parsed_line.get('src_ip', '')}:{parsed_line.get('src_port', '')} ({parsed_line.get('proto', '')})"
                     flows.add(flow_five_tuple)
                     flows.add(reversed_flow_five_tuple)
-
-                if parsed_line.get("event_type") == "alert":
+                elif parsed_line.get("event_type") == "alert":
                     flow_five_tuple = f"{parsed_line.get('src_ip', '')}:{parsed_line.get('src_port', '')} -> {parsed_line.get('dest_ip', '')}:{parsed_line.get('dest_port', '')} ({parsed_line.get('proto', '')})"
 
                     if flow_five_tuple not in alerts_already_seen:
@@ -302,9 +301,11 @@ def get_strategies_and_names(parsed_results, mice_flows, core_num):
         parsed_results[mice_flows][core_num].keys(),
         key=lambda s: (
             0 if s == "no_sampling" else
-            1 if "flow_sample_1000" in s else
-            2 if "flow_sample_500" in s else
-            3 if "flow_sample_100" in s else 4
+            1 if "packet_sample_100_0.01" in s else
+            2 if "packet_sample_500_0.01" in s else
+            3 if "flow_sample_25_5" in s else 
+            4 if "flow_sample_50_2.5" in s else
+            5 if "flow_sample_100_1" in s else 6
         )
     )
     strategies_names = []
@@ -378,7 +379,7 @@ def compute_metrics(parsed_results, mice_flows, core_num, strategies, mode):
 def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mice_flows, core_num, mode="signatures"):
     ax.bar(x, metrics["packets_processed"], color="#59a14f", alpha=0.8, label='Packets Processed')
     ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
-    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#f28e2b", alpha=0.8, label='Packets Filtered by XDP')
+    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
     ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], color="#FA230C", alpha=0.8, label='Packets Not RX by OS')
     
     ax.set_ylabel('Packets (%)', color='black')
@@ -402,7 +403,7 @@ def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, mic
     ax2.tick_params(axis='y', labelcolor='green')
 
     ax.set_xticks(x)
-    ax.set_xticklabels(strategies_names)
+    ax.set_xticklabels(strategies_names, rotation=35, ha='center')
     ax.grid(True, alpha=0.3, axis='y')
     
 def plot_packets_processed_and_found(parsed_results, output_folder, mode="signatures"):
@@ -432,9 +433,15 @@ def plot_packets_processed_and_found(parsed_results, output_folder, mode="signat
             plt.close()
 
 def plot_cpu_usage(parsed_results, output_folder):
-    plt.rcParams['font.size'] = 18
-    markers = {"10": "o", "100": "*", "1000": "x"}
-    colors = {"25":"royalblue", "50":"darkorange", "75":"darkgreen", "100":"firebrick"}
+    # Colors for strategy types
+    strategy_colors = {
+        "no_sampling": "royalblue",
+        "flow_sample": "wheat",
+        "packet_sample": "#59a14f",
+        "proposal": "firebrick"
+    }
+    # Markers to differentiate configurations within the same strategy type
+    markers = ["o", "s", "^", "D", "v", "*", "x", "p", "h"]
     
     for mice_flows in sorted(parsed_results.keys()):
         if mice_flows == "baseline":
@@ -444,23 +451,48 @@ def plot_cpu_usage(parsed_results, output_folder):
 
             subset_df = parsed_results[mice_flows][core_num]
             # For each strategy, plot the timeline of avg CPU usage per second
-            fig, ax = plt.subplots(figsize=(12, 6))
-            for strategy in subset_df:
+            _, ax = plt.subplots(figsize=(12, 6))
+            
+            # Track marker index per strategy type
+            strategy_marker_idx = {}
+            stategies, strategies_names = get_strategies_and_names(parsed_results, mice_flows, core_num)
+            for idx, strategy in enumerate(stategies):
                 runs = subset_df[strategy]
-                # Each run is a dict with 'cpu_usage' key
                 # Collect all runs' cpu_usage lists
                 cpu_usages_all_runs = [run['cpu_usage'] for run in runs if run['cpu_usage']]
                 if not cpu_usages_all_runs:
                     continue
-                # Find the minimum length among all runs to align them
                 min_len = min(len(run) for run in cpu_usages_all_runs)
-                # Truncate all runs to min_len and compute mean per second
                 avg_cpu_usage_per_second = [
                     np.mean([run[i] for run in cpu_usages_all_runs]) for i in range(min_len)
                 ]
-                ax.plot(avg_cpu_usage_per_second, label=strategy.replace('_', ' ').title())
+                
+                # Determine strategy type and get color
+                if "no_sampling" in strategy:
+                    strategy_type = "no_sampling"
+                elif "flow_sample" in strategy:
+                    strategy_type = "flow_sample"
+                elif "packet_sample" in strategy:
+                    strategy_type = "packet_sample"
+                elif "proposal" in strategy:
+                    strategy_type = "proposal"
+                else:
+                    strategy_type = strategy
+                
+                color = strategy_colors.get(strategy_type, "gray")
+                
+                # Get marker for this configuration
+                if strategy_type not in strategy_marker_idx:
+                    strategy_marker_idx[strategy_type] = 0
+                    
+                marker_idx = strategy_marker_idx[strategy_type]
+                marker = markers[marker_idx % len(markers)]
+                strategy_marker_idx[strategy_type] += 1
+                
+                ax.plot(avg_cpu_usage_per_second, label=strategies_names[idx], 
+                       color=color, marker=marker, markevery=max(1, len(avg_cpu_usage_per_second)//10))
             ax.set_xlabel('Time (s)')
-            ax.set_ylabel('Avg CPU Usage (%)')
+            ax.set_ylabel('Avg. CPU Usage (%)')
             ax.set_title(f'CPU Usage Timeline - Mice Flows: {mice_flows}, Cores: {core_num}')
             ax.legend()
             plt.tight_layout()
@@ -478,6 +510,28 @@ def main():
 
     args = parser.parse_args()
     parsed_results = parse_folders(args.input_folder, args.no_mice_flows)
+    # proposal_results = parsed_results["50000_mice"]["8"].get("proposal", [])
+    # not_in_proposal = 0
+    # for alerts in parsed_results["baseline"]["unique_alerts"]:
+    #     flow = alerts.split(" - ")[0]
+    #     signature = alerts.split(" - ")[1]
+    #     if flow not in proposal_results[0]["flows"]:
+    #         print("Flow in alerts's baseline but not in proposal:", flow)
+    #         not_in_proposal += 1
+
+    # print(f"Number of flows in alerts but not in proposal: {not_in_proposal}")
+
+    # flow_sample = parsed_results["50000_mice"]["8"].get("flow_sample_25_5", [])
+    # not_in_flow_sample = 0
+    # for alerts in parsed_results["baseline"]["unique_alerts"]:
+    #     flow = alerts.split(" - ")[0]
+    #     signature = alerts.split(" - ")[1]
+    #     if flow not in flow_sample[0]["flows"]:
+    #         print("Flow in alerts's baseline but not in flow sample:", flow)
+    #         not_in_flow_sample += 1
+
+    # print(f"Number of flows in alerts but not in flow sample 25,5s: {not_in_flow_sample}")
+
     plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
     plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
     plot_cpu_usage(parsed_results, args.output_folder)

@@ -1,12 +1,14 @@
 pub struct BTreeNode {
     pub percentage: f64,
+    pub num_packets: u64,
     pub flow_key: Vec<u8>,
 }
 
 impl PartialEq for BTreeNode {
     fn eq(&self, other: &Self) -> bool {
         self.percentage.to_bits() == other.percentage.to_bits() &&
-        self.flow_key == other.flow_key
+        self.flow_key == other.flow_key && 
+        self.num_packets == other.num_packets
     }
 }
 
