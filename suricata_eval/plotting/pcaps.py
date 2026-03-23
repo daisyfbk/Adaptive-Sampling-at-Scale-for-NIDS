@@ -4,11 +4,10 @@ import json
 import re
 import matplotlib.pyplot as plt
 import matplotlib.lines as mlines
-
 import numpy as np
 
-def parse_suricata_log(path):
-    suricata_log_path = os.path.join(path, "suricata.log")
+def parse_suricata_log(path, name="suricata.log"):
+    suricata_log_path = os.path.join(path, name)
     total_packets = 0
     alerts = 0
     if os.path.exists(suricata_log_path):
@@ -27,10 +26,10 @@ def parse_suricata_log(path):
     
     return total_packets, alerts
 
-def parse_stats_log(path):
+def parse_stats_log(path, name="stats.log"):
     total_packets = 0    
     total_drops = 0
-    stats_log_path = os.path.join(path, "stats.log")
+    stats_log_path = os.path.join(path, name)
     if os.path.exists(stats_log_path):
         with open(stats_log_path, 'r') as f:
             lines = f.readlines()
@@ -53,8 +52,8 @@ def parse_stats_log(path):
     
     return total_packets, total_drops
 
-def parse_eve_json(path):
-    eve_file = os.path.join(path, "eve.json")
+def parse_eve_json(path, name="eve.json"):
+    eve_file = os.path.join(path, name)
     alerts_already_seen = {}
     unique_alerts = set()
     unique_signatures = set()
@@ -87,8 +86,8 @@ def parse_eve_json(path):
 
     return flows, unique_alerts, unique_signatures
 
-def parse_rx_log(path):
-    rx_log_path = os.path.join(path, "rx_throughput.log")
+def parse_rx_log(path, name="rx_throughput.log"):
+    rx_log_path = os.path.join(path, name)
     packets_rx = 0
     if os.path.exists(rx_log_path):
         with open(rx_log_path, 'r') as f:
@@ -137,9 +136,9 @@ def parse_tcpreplay(path):
    
     return total_packets
 
-def parse_trex_log(path):
+def parse_trex_log(path, name="trex.log"):
     packets_sent = 0
-    trex_log_path = os.path.join(path, "trex.log")
+    trex_log_path = os.path.join(path, name)
     if os.path.exists(trex_log_path):
         with open(trex_log_path, 'r') as f:
             try:
@@ -150,10 +149,10 @@ def parse_trex_log(path):
 
     return int(packets_sent)
 
-def parse_cpu_usage_log(path):
+def parse_cpu_usage_log(path, name="cpu_usage.log"):
     cpu_usage_list = []
     
-    cpu_usage_path = os.path.join(path, "cpu_usage.log")
+    cpu_usage_path = os.path.join(path, name)
     if os.path.exists(cpu_usage_path):
         with open(cpu_usage_path, 'r') as f:
             content = f.read()
