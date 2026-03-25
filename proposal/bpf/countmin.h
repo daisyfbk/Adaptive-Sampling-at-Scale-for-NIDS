@@ -12,7 +12,7 @@
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 
-typedef struct {
+typedef struct __attribute__((__packed__)) {
     __u32 packets;
     __u64 last_seen;
 } countmin_entry;
@@ -25,7 +25,7 @@ struct {
 } countmin SEC(".maps");
 
 
-typedef struct {
+typedef struct __attribute__((__packed__)) {
     const __u32 percentage_to_sample;
     const __u32 scale; /* Scale to convert percentage to a value between 0 and scale to deal with floats in user space */
 } sampling_entry;
@@ -81,10 +81,13 @@ static void countmin_add(five_tuple *key, __u64 current_time){
 
         __sync_fetch_and_add(&entry->packets, 1);
         entry->last_seen = current_time;
+        bpf_map_update_elem(&countmin, &position, entry, BPF_ANY);
 
         i++;
         if (i >= N_HASHES) break;
     }
+
+    bpf_printk("-----------------------------\n");
 }
 
 

@@ -11,7 +11,7 @@ const MAX_K: u32 = 8200;
 
 const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
-const N_HASHES: u32 = 4;
+pub const N_HASHES: u32 = 4;
 pub const COUNTMIN_SIZE: u32 = 32768;
 
 pub struct ProbabilisticSamplingCm{
@@ -55,7 +55,7 @@ impl ProbabilisticSamplingCm {
         return scale as f64 * (1.0 - std::f64::consts::E.powf(k_2*flow_percentage));
     }
 
-    pub fn increase_sampling(&mut self, flows_ordered_by_size: &BTreeSet<BTreeNodeCM>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
+    pub fn increase_sampling(&mut self, cms_pos_by_size: &BTreeSet<BTreeNodeCM>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
         println!("Number of cms positions currently being sampled: {}.", self.cm_pos_to_sample.len());
         /* Hard start for when there are dropped packets */
         if hard_start {
@@ -70,15 +70,15 @@ impl ProbabilisticSamplingCm {
         let mut flow_percent_used = vec![0.0; N_HASHES as usize];
         let mut hash_ids_complete = HashSet::new();
         println!("Increasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
+        println!("CMS positions {} ", cms_pos_by_size.len());
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "cm_pos_to_sample") {
-            for node in flows_ordered_by_size.iter().rev() {
+            for node in cms_pos_by_size.iter().rev() {
                 if hash_ids_complete.contains(&node.hash_id) {
                     continue; // Skip if this hash_id has already reached the traffic threshold
                  }
 
                 let key = (node.hash_id * COUNTMIN_SIZE + node.hash_array_pos).to_le_bytes().to_vec();
                 flow_percent_used[node.hash_id as usize] += node.percentage;
-                //println!("Flow with hash_id {} and hash_array_pos {} has percentage {:.2}%. Total percentage for hash_id {} is now {:.2}%.", node.hash_id, node.hash_array_pos, node.percentage, node.hash_id, flow_percent_used[node.hash_id as usize]);
                 let percent_to_sample = self.percentage_to_sample(node.percentage, SCALE) as u32;
 
                 let mut sampling_config = Vec::new();
@@ -101,6 +101,7 @@ impl ProbabilisticSamplingCm {
                 if flow_percent_used[node.hash_id as usize] >= self.traffic_threshold_percentage {
                     break_count += 1;
                     hash_ids_complete.insert(node.hash_id);
+                    println!("Hash array {} has reached the traffic threshold with total percentage {}. It will not be sampled in future increases.", node.hash_id, flow_percent_used[node.hash_id as usize]);
                 }
 
                 if break_count == N_HASHES {
@@ -108,6 +109,7 @@ impl ProbabilisticSamplingCm {
                     break;
                 }
             }
+            println!("CMS positions being sampled after increase: {} ", self.cm_pos_to_sample.len());
         }
         self.increase_k();
     }
