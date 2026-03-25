@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::fs;
 use std::os::fd::AsFd;
+use std::thread;
+use std::collections::BTreeSet;
 
 use libbpf_rs::{Xdp};
 use libbpf_rs::XdpFlags;
@@ -13,33 +15,57 @@ use ctrlc;
 use clap::Parser;
 use sysinfo::System;
 
-use std::thread;
-use std::collections::BTreeSet;
-
-
 mod utils {
     pub mod btree_node;
+    pub mod btree_node_cm;
     pub mod monitoring;
 }
 
 mod strategies {
     pub mod probabilistic;
-    //pub mod first_n;
-    //pub mod offloaded;
+    pub mod probabilistic_cm;
 }
 
 use crate::utils::btree_node::BTreeNode;
+use crate::utils::btree_node_cm::BTreeNodeCM;
 use crate::utils::monitoring::{monitor_dropped_packets_from_suricata_folder, monitor_cpus};
 use crate::strategies::probabilistic::ProbabilisticSampling;
+use crate::strategies::probabilistic_cm::{COUNTMIN_SIZE, ProbabilisticSamplingCm};
 
 const CPU_MONITORING_INTERVAL: u64 = 1000; // in milliseconds
-const INCREASE_CPU_USAGE_THRESHOLD: f32 = 80.0; // CPU usage percentage threshold to increase sampling
-const DECREASE_CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshold to decrease sampling
+const INCREASE_CPU_USAGE_THRESHOLD: f32 = 5.0; // CPU usage percentage threshold to increase sampling
+const DECREASE_CPU_USAGE_THRESHOLD: f32 = 2.0; // CPU usage percentage threshold to decrease sampling
 
 const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 2500; // in milliseconds
 const DROPPED_PACKETS_THRESHOLD: u64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
 
 const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 90.0; // Example threshold for identifying problematic flows
+
+
+trait SamplingStrategy {
+    fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool);
+    fn decrease_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool);
+}
+
+impl SamplingStrategy for ProbabilisticSampling {
+    fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool) {
+        let ordered_flows = find_top_flows(bpf_object);
+        self.increase_sampling(&ordered_flows, bpf_object, from_drops);
+    }
+    fn decrease_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool) {
+        self.decrease_sampling(bpf_object, from_drops);
+    }
+}
+
+impl SamplingStrategy for ProbabilisticSamplingCm {
+    fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool) {
+        let ordered_flows = find_top_flows_from_cm(bpf_object);
+        self.increase_sampling(&ordered_flows, bpf_object, from_drops);
+    }
+    fn decrease_sampling(&mut self, bpf_object: &libbpf_rs::Object, from_drops: bool) {
+        self.decrease_sampling(bpf_object, from_drops);
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -92,7 +118,8 @@ fn process_args() -> ParsedArgs {
     };
 }
 
-fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
+
+fn get_total_packets(bpf_object: &libbpf_rs::Object) -> u32 {
     let mut total_packets: u32 = 0;
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "total_packet_count") {
         if let Ok(value) = map.lookup(&0u32.to_le_bytes(), libbpf_rs::MapFlags::ANY) {
@@ -102,9 +129,18 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
             }
         }
     }
+    total_packets
+}
+
+fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
+    let total_packets = get_total_packets(bpf_object);
+    if total_packets == 0 {
+        println!("Total packets count is zero, cannot find top flows");
+        return BTreeSet::<BTreeNode>::new();
+    }
 
     let mut problematic_flows = BTreeSet::<BTreeNode>::new();
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
         for key in map.keys() {
             if let Ok(Some(value)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 if value.is_empty() == false && value.len() >= 12 {
@@ -114,52 +150,57 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
                 }
             }
         } 
-    }
+    } 
     problematic_flows
 }
 
-fn _print_bpf_sampling_config(bpf_object: &libbpf_rs::Object) {
-    if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
-        println!("Current sampling configuration:");
-        for key in sampling_map.keys() {
-            if let Ok(value) = sampling_map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-                let value = value.unwrap();
-                if value.is_empty() == false && value.len() >= 8 {
-                    let percent_to_sample = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
-                    let scale = u32::from_le_bytes([value[4], value[5], value[6], value[7]]);
-                    println!("Flow key: {:02x?}, Percent to sample: {}%", key, 100.0 * (percent_to_sample as f64 / scale as f64));
-                }
-            }
-        }
+fn find_top_flows_from_cm(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNodeCM> {
+    let total_packets = get_total_packets(bpf_object);
+    if total_packets == 0 {
+        println!("Total packets count is zero, cannot find top flows");
+        return BTreeSet::<BTreeNodeCM>::new();
     }
-}
+    println!("Total packets observed: {}. Finding top flows from Count-Min sketch...", total_packets);
 
-fn _print_bpf_flow_monitor(bpf_object: &libbpf_rs::Object) {
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
-        println!("Current flow monitor state:");
+    let mut problematic_flows = BTreeSet::<BTreeNodeCM>::new();
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
+        let mut hash_id = 0;
+        let mut hash_array_pos = 0;
         for key in map.keys() {
-            if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-                let value = value.unwrap();
-                if value.is_empty() == false && value.len() >= 12 {
-                    let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
-                    println!("Flow key: {:02x?}, Packet count: {}", key, packet_count);
+            if let Ok(Some(cm_entry)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
+                if cm_entry.is_empty() == false && cm_entry.len() >= 12 {
+                    let key_as_int: u32 = u32::from_le_bytes([key[0], key[1], key[2], key[3]]);
+                    if key_as_int > 0 && key_as_int % COUNTMIN_SIZE == 0 {
+                        hash_id+=1;
+                        hash_array_pos = 0;
+                    }
+                
+                    let packet_count = u32::from_le_bytes([cm_entry[0], cm_entry[1], cm_entry[2], cm_entry[3]]);
+                    if packet_count == 0 {
+                        hash_array_pos += 1;
+                        continue;
+                    }
+                    let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
+                    problematic_flows.insert(BTreeNodeCM { percentage, num_packets: packet_count as u64, hash_id, hash_array_pos});
+                    hash_array_pos += 1;
                 }
-            }
+            } 
         }
     }
+    problematic_flows
 }
 
 fn main() {
     let args = process_args();
 
-    let ebpf_file_path = format!("{}/bpf/{}.c", env!("CARGO_MANIFEST_DIR"), args.type_sampling);
+    let ebpf_file_path = format!("{}/bpf/strategies/{}.c", env!("CARGO_MANIFEST_DIR"), args.type_sampling);
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
     let prog_name = format!("{}_sampling", args.type_sampling);
     let prog = bpf_object.progs_mut().find(|x| x.name() == prog_name.as_str()).
                     expect(&format!("Failed to find program `{}`", prog_name));
 
-    let xdp_flags = XdpFlags::DRV_MODE;
+    let xdp_flags = XdpFlags::SKB_MODE;
     let xdp_prog = Xdp::new(prog.as_fd());
     if let Err(e) = xdp_prog.attach(args.if_index.try_into().expect("Failed converting to i32"), XdpFlags::from_bits_retain(xdp_flags.bits())) {
         panic!("Failed to attach XDP program: {}", e);
@@ -177,8 +218,11 @@ fn main() {
     );
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
-    let mut sampling_class = ProbabilisticSampling::new(TRAFFIC_THRESHOLD_PERCENTAGE);
-
+    let mut sampling_class: Box<dyn SamplingStrategy> = if args.type_sampling == "probabilistic_cm" {
+        Box::new(ProbabilisticSamplingCm::new(TRAFFIC_THRESHOLD_PERCENTAGE))
+    } else {
+        Box::new(ProbabilisticSampling::new(TRAFFIC_THRESHOLD_PERCENTAGE))
+    };
 
     let sample_on_cpu_usage = Arc::new(std::sync::Mutex::new(0i64));
     let sample_on_cpu_usage_cl = sample_on_cpu_usage.clone();
@@ -249,8 +293,7 @@ fn main() {
             if changed {
                 let sample_value = *sample_on_cpu_usage.lock().unwrap();
                 if sample_value == 1 {
-                    let ordered_flows = find_top_flows(&bpf_object);
-                    sampling_class.increase_sampling(&ordered_flows, &bpf_object, false);
+                    sampling_class.increase_sampling(&bpf_object, false);
                 }else if sample_value == -1 {
                     sampling_class.decrease_sampling(&bpf_object, false);
                 }
@@ -264,8 +307,7 @@ fn main() {
             if changed {
                 let sample_value = *sample_on_dropped_pkts.lock().unwrap();
                 if sample_value == 1 {
-                    let ordered_flows = find_top_flows(&bpf_object);
-                    sampling_class.increase_sampling(&ordered_flows, &bpf_object, true);
+                    sampling_class.increase_sampling(&bpf_object, true);
                 }else if sample_value == -1 {
                     sampling_class.decrease_sampling(&bpf_object, true);
                 }

@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdbool.h>
 
-#include "parser.h"
+#include "../parser.h"
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 

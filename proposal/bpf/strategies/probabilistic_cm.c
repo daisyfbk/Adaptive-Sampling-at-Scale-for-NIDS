@@ -6,10 +6,8 @@
 #include <string.h>
 #include <stdbool.h>
 
-#include "parser.h"
-
-#define DEFAULT_percentage_to_sample 10
-#define FLOW_WINDOW_SIZE_NS 100000000000 /* 1 second in nanoseconds */
+#include "../parser.h"
+#include "../countmin.h"
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -18,45 +16,9 @@ struct {
     __uint(max_entries, 1);
 } total_packet_count SEC(".maps");
 
-typedef struct __attribute__((__packed__)){
-    __u8 saddr[16]; 
-    __u8 daddr[16];
-    __u16 sport;
-    __u16 dport;
-    __u8 protocol;
-} five_tuple;
-
-typedef struct __attribute__((__packed__)) {
-    __u32 packets;
-    __u64 last_seen;
-} flow_info;
-
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
-    __type(key, five_tuple);
-    __type(value, flow_info);
-    __uint(max_entries, 65535); 
-} flow_monitor SEC(".maps");
-
-
-typedef struct __attribute__((__packed__)) {
-    const __u32 packets_to_sample;
-    __u32 packets_sampled;
-    const __u64 window_size_ns;
-    __u64 last_sampled;
-} flow_sampling_config;
-
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, five_tuple);
-    __type(value, flow_sampling_config);
-    __uint(max_entries, 65535); 
-} flows_to_sample SEC(".maps");
-
-
 
 SEC("xdp")
-int dynamic_sampling(struct xdp_md *ctx) {
+int probabilistic_cm_sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,
@@ -117,41 +79,20 @@ int dynamic_sampling(struct xdp_md *ctx) {
         sport = bpf_htons(udp->source);
         dport = bpf_htons(udp->dest);
     } 
-
     flow_key.sport = sport;
     flow_key.dport = dport;
 
-    flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
-    if (flow){
-        /* Age flow, start again couting flow */
-        if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
-            flow->packets = 0;
-        }
+    countmin_add(&flow_key, curr_time);
 
-        flow->packets++;
-        flow->last_seen = curr_time;
-        bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
-    }else{
-        flow_info new_flow = {.packets = 1, .last_seen = curr_time};
-        bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
+    __u32 sampling_scale = 0;
+    __u32 sampling_percentage = sampling_lookup(&flow_key, &sampling_scale);
+    if (sampling_percentage > 0) {
+        __u32 prandom = bpf_get_prandom_u32() % 100;
+        if (bpf_get_prandom_u32() % sampling_scale < sampling_percentage) {
+            return XDP_DROP;
+        }
     }
-
-    flow_sampling_config *sampling_config = bpf_map_lookup_elem(&flows_to_sample, &flow_key);
-    if (sampling_config){
-        /* Sampling interval is being reset */
-        if (curr_time - sampling_config->last_sampled >= sampling_config->window_size_ns) {
-            sampling_config->packets_sampled = 0;
-            sampling_config->last_sampled = curr_time;
-        }
-
-        if (sampling_config->packets_sampled < sampling_config->packets_to_sample){ 
-            sampling_config->packets_sampled++;
-            bpf_map_update_elem(&flows_to_sample, &flow_key, sampling_config, BPF_ANY);
-            return XDP_PASS; 
-        }
-        return XDP_DROP;
-    } 
-
+   
     return XDP_PASS;
 }
 

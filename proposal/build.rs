@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsStr;
 
-const EBPF_FILE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/");
+const EBPF_FILE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/bpf/strategies");
 
 fn main() {
     for entry in std::fs::read_dir(EBPF_FILE_PATH).unwrap() {
