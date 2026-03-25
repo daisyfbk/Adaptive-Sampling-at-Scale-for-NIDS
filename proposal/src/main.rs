@@ -33,8 +33,8 @@ use crate::strategies::probabilistic::ProbabilisticSampling;
 use crate::strategies::probabilistic_cm::{COUNTMIN_SIZE, ProbabilisticSamplingCm};
 
 const CPU_MONITORING_INTERVAL: u64 = 1000; // in milliseconds
-const INCREASE_CPU_USAGE_THRESHOLD: f32 = 5.0; // CPU usage percentage threshold to increase sampling
-const DECREASE_CPU_USAGE_THRESHOLD: f32 = 2.0; // CPU usage percentage threshold to decrease sampling
+const INCREASE_CPU_USAGE_THRESHOLD: f32 = 80.0; // CPU usage percentage threshold to increase sampling
+const DECREASE_CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshold to decrease sampling
 
 const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 2500; // in milliseconds
 const DROPPED_PACKETS_THRESHOLD: u64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
@@ -76,7 +76,7 @@ struct Args {
     suricata_folder: String,
     #[arg(short, long, required=true, help = "Suricata cores range (e.g., 16-32 or 16,32)")]
     cores_range: String,
-    #[arg(short, long, required=false, default_value = "probabilistic", help = "Sampling type: probabilistic, first_n, or offloaded")]
+    #[arg(short, long, required=false, default_value = "probabilistic", help = "Sampling type: probabilistic or probabilistic_cm")]
     type_sampling: Option<String>,
 }
 
@@ -327,5 +327,10 @@ fn main() {
         }
     }
     println!("Total packets observed: {}", total_packets);
+
+     /* Detach the XDP code from the interface because it by default outlives the user plane program  */
+    if let Err(e) = xdp_prog.detach(args.if_index.try_into().expect("Failed converting to i32"), XdpFlags::from_bits_retain(xdp_flags.bits())) {
+        panic!("Failed to detach XDP program: {}", e);
+    }
  
 }
