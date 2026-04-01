@@ -11,6 +11,9 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 1000000000 /* 1 second in nanoseconds */
 
+#define FLOW_ENTRIES 131072
+
+
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
@@ -49,7 +52,7 @@ struct {
     __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
-    __uint(max_entries, 65535); //65536
+    __uint(max_entries, FLOW_ENTRIES);
 }flow_monitor SEC(".maps");
 
 SEC("xdp")
@@ -135,11 +138,11 @@ int sample(struct xdp_md *ctx) {
 
     if (flow && curr_time - flow->last_seen >= flow->window_size_ns) {
         flow->packets = 0;
-        flow->last_seen = curr_time;
     }
 
     if (flow && flow->packets < flow->packets_to_sample) {
         flow->packets++;
+        flow->last_seen = curr_time;
         bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
         return XDP_PASS;
     }

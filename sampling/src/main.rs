@@ -135,25 +135,27 @@ fn main() {
         }
     }
     /* Print flow_monitor map entries */
-    // if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
-    //     let map_entries_len = map.keys().count();
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
+        let mut entries = Vec::new();
         
-    //     println!("\nflow_monitor map has {} entries", map_entries_len);
-    //     for key in map.keys() {
-    //         if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-    //             let value = value.unwrap();
-    //             if value.is_empty() == false && value.len() >= 24 {
-    //                 let packets_to_sample = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
-    //                 let window_size_ns = u64::from_le_bytes([value[4], value[5], value[6], value[7], value[8], value[9], value[10], value[11]]);
-    //                 let packets = u32::from_le_bytes([value[12], value[13], value[14], value[15]]);
-    //                 let last_seen = u64::from_le_bytes([value[16], value[17], value[18], value[19], value[20], value[21], value[22], value[23]]);
-    //                 println!("Key: {:?}, Value: packets_to_sample={}, window_size_ns={}, packets={}, last_seen={}", key, packets_to_sample, window_size_ns, packets, last_seen);
-    //             } else {
-    //                 println!("Failed to read flow_monitor entry for key {:?}", key);
-    //             }
-    //         }
-    //     }
-    // }
+        for key in map.keys() {
+            if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
+                let value = value.unwrap();
+                if value.is_empty() == false && value.len() >= 24 {
+                    let packets = u32::from_le_bytes([value[12], value[13], value[14], value[15]]);
+                    entries.push((key, packets));
+                }
+            }
+        }
+        
+        entries.sort_by(|a, b| b.1.cmp(&a.1));
+        let top_entries: Vec<_> = entries.into_iter().take(25).collect();
+        
+        println!("\nTop 25 biggest entries in flow_monitor map:");
+        for (key, packets) in top_entries {
+            println!("Key: {:?}, packets={}", key, packets);
+        }
+    }
 
     /* Detach the XDP code from the interface because it by default outlives the user plane program  */
     if let Err(e) = xdp_prog.detach(if_index.try_into().expect("Failed converting to i32"), XdpFlags::from_bits_retain(xdp_flags.bits())) {

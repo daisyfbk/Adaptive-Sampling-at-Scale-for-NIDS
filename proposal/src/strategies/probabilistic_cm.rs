@@ -11,6 +11,9 @@ const MAX_K: u32 = 8200;
 
 const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
+const SAMPLING_MAP_KEY_SIZE: usize = 4;
+const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale
+
 pub const N_HASHES: u32 = 4;
 pub const COUNTMIN_SIZE: u32 = 32768;
 
@@ -56,7 +59,6 @@ impl ProbabilisticSamplingCm {
     }
 
     pub fn increase_sampling(&mut self, cms_pos_by_size: &BTreeSet<BTreeNodeCM>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
-        println!("Number of cms positions currently being sampled: {}.", self.cm_pos_to_sample.len());
         /* Hard start for when there are dropped packets */
         if hard_start {
             while self.k < MAX_K {
@@ -66,26 +68,41 @@ impl ProbabilisticSamplingCm {
         }
 
         /* Updating cm_pos_to_sample map with a sampling rate bigger than the one used before */
+        let mut node_percentage:  Vec<f64> = Vec::new();
+        let mut sampling_percentage: Vec<f64> = Vec::new();
+        let mut count = 0;
+
         let mut break_count = 0;
         let mut flow_percent_used = vec![0.0; N_HASHES as usize];
         let mut hash_ids_complete = HashSet::new();
         println!("Increasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
-        println!("CMS positions {} ", cms_pos_by_size.len());
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "cm_pos_to_sample") {
             for node in cms_pos_by_size.iter().rev() {
                 if hash_ids_complete.contains(&node.hash_id) {
                     continue; // Skip if this hash_id has already reached the traffic threshold
-                 }
+                }
 
-                let key = (node.hash_id * COUNTMIN_SIZE + node.hash_array_pos).to_le_bytes().to_vec();
+                let key = ((node.hash_id * COUNTMIN_SIZE + node.hash_array_pos) as u32).to_le_bytes().to_vec();
                 flow_percent_used[node.hash_id as usize] += node.percentage;
                 let percent_to_sample = self.percentage_to_sample(node.percentage, SCALE) as u32;
+
+                if node.hash_id == 0 && count < 25 {
+                    println!("Hash array {} and position {} has percentage used {} with {} packets. Calculated percentage to sample: {}.", node.hash_id, node.hash_array_pos, node.percentage, node.num_packets, percent_to_sample);
+                    count += 1;
+                }
 
                 let mut sampling_config = Vec::new();
                 sampling_config.extend_from_slice(&percent_to_sample.to_le_bytes());
                 sampling_config.extend_from_slice(&SCALE.to_le_bytes());      
-                sampling_map.update(&key, &sampling_config, libbpf_rs::MapFlags::ANY).expect("Failed to update cm_pos_to_sample map");
-                
+                if let Err(e) = sampling_map.update(&key, &sampling_config, libbpf_rs::MapFlags::ANY) {
+                    eprintln!("Failed to update cm_pos_to_sample map: {}", e);
+                    continue;
+                }
+
+                let float_percent_to_sample = percent_to_sample as f64 / SCALE as f64 * 100.0;
+                node_percentage.push(node.percentage);
+                sampling_percentage.push(float_percent_to_sample);
+
                 self.cm_pos_to_sample.insert(key.clone());
                 
                 if self.sampling_rate_history.contains_key(&key) {
@@ -105,10 +122,10 @@ impl ProbabilisticSamplingCm {
                 }
 
                 if break_count == N_HASHES {
-                    println!("All hash arrays have reached the traffic threshold. No more cms positions will be sampled.");
                     break;
                 }
             }
+            println!("Avg node percentage: {:.6}%. Avg sampling percentage: {:.6}%.", node_percentage.iter().sum::<f64>() / node_percentage.len() as f64, sampling_percentage.iter().sum::<f64>() / sampling_percentage.len() as f64);
             println!("CMS positions being sampled after increase: {} ", self.cm_pos_to_sample.len());
         }
         self.increase_k();
@@ -143,7 +160,12 @@ impl ProbabilisticSamplingCm {
                     return;
                 }
                 let flattened_keys: Vec<u8> = self.cm_pos_to_sample.iter().flatten().cloned().collect();
-                sampling_map.delete_batch(&flattened_keys, self.cm_pos_to_sample.len() as u32, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY).expect("Failed to reset cm_pos_to_sample map");
+                let flattened_values: Vec<u8> = vec![0u8; flattened_keys.len()*SAMPLING_MAP_VALUE_SIZE]; // Assuming the value is 0 for all keys
+                match sampling_map.update_batch(&flattened_keys, &flattened_values, (self.cm_pos_to_sample.len()*SAMPLING_MAP_KEY_SIZE) as u32,  libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY) {
+                    Ok(_) => println!("Successfully reset cm_pos_to_sample map."),
+                    Err(e) => println!("Failed to reset cm_pos_to_sample map: {}.", e),
+                }
+                
             }
             self.cm_pos_to_sample.clear();
         }

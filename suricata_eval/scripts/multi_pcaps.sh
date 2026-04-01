@@ -27,8 +27,8 @@ ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 tcpreplay_cores="1-4"
 trex_cores="1-8"
 
-rx_nic_cores="10-47"
-rx_nic_cores_num=38
+rx_nic_cores="9-47"
+rx_nic_cores_num=39
 
 xdp_core="9-10"
 
@@ -49,8 +49,8 @@ flow_sample_configs=("100 1" "50 2.5" "25 5")
 packet_sample_configs=("1000 0.01" "500 0.01" "100 0.01")
 
 # Small Elephants
-elephant_flows=(0)
-mice_flows_values=(50000)
+elephant_flows=(5)
+mice_flows_values=(10000) #(50000)
 
 # Big elephants
 # elephant_flows=(10)
@@ -66,9 +66,10 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # if [[ $sampling_mode != "packet_sample" ]]; then
-        #     continue
-        # fi
+        if [[ $sampling_mode == "no_sampling" || $sampling_mode == "packet_sample" ]]; then
+            continue
+        fi
+
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
             sampling_configs=("${flow_sample_configs[@]}")
@@ -76,13 +77,15 @@ for threads in "${suricata_threads[@]}"; do
         elif [[ $sampling_mode == *"packet_sample"* ]]; then
             sampling_configs=("${packet_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
+        elif [[ $sampling_mode == *"proposal"* ]]; then
+            sampling_configs=("probabilistic" "probabilistic_cm")
         else
             # For no_sampling and proposal, use a single dummy config
             sampling_configs=("dummy")
             unset sampling_config_file
         fi
 
-        echo "Running sampling mode: $sampling_mode with Suricata threads: $threads\n"
+        echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
         for sample_config in "${sampling_configs[@]}"; do
             # Update the sampling config in the JSON configuration file (only for sampling modes)
             if [[ $sampling_mode == *"flow_sample"* || $sampling_mode == *"packet_sample"* ]]; then
@@ -103,6 +106,9 @@ for threads in "${suricata_threads[@]}"; do
                         output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/"flow_sample_${packets}_${window_size}"/"loop_$i/"
                     elif [[ $sampling_mode == *"packet_sample"* ]]; then
                         output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/"packet_sample_${packets}_${window_size}"/"loop_$i/"
+                    elif [[ $sampling_mode == "proposal" ]]; then
+                        output_folder_final="$output_folder"/"$mice_flows"_mice/"$threads""_cores"/"proposal_${sample_config}"/"loop_$i/"
+                    
                     fi
 
                     if [[ "$0" != /* ]]; then
@@ -116,14 +122,15 @@ for threads in "${suricata_threads[@]}"; do
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* ]]; then
                         cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range  > "$output_folder_final"/proposal.log 2>&1 &
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -t "$sample_config" > "$output_folder_final"/proposal.log 2>&1 &
                         sampling_pid=$!
                     fi
-
-                    sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                     
+                    sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+                   
                     echo "Setting up TCPReplay..." 
                     bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface $output_folder_final &
+                    
                     echo "Configuring TRex..." 
                     cd $trex_folder
                     sudo ./t-rex-64 -i  > "$output_folder_final"/trex_server.log 2>&1 &
@@ -158,7 +165,7 @@ for threads in "${suricata_threads[@]}"; do
 
                     echo "Waiting for monitor to finish..."
                     wait $monitor_pid
-                    
+
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
                 done

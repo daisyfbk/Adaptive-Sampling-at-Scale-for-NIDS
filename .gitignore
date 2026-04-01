@@ -10,3 +10,4 @@ segmenting_pcaps/
 debug
 target
 *.o
+flow-models/

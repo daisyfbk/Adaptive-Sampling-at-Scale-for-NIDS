@@ -19,8 +19,8 @@ BASE_DST_IP="192.168.0.0"
 START_PORT = 20
 END_PORT = 65535
 
-MICE_PERCENT = 100
-ELEPHANT_PERCENT = 0
+MICE_PERCENT = 10
+ELEPHANT_PERCENT = 90
 
 class FlowGen(object):
     def __init__(self, rate, flow_stats="fs"):
@@ -65,9 +65,9 @@ class FlowGen(object):
         
         final_flows = []
         if elephant:
-            rate = float((self.base_rate * ELEPHANT_PERCENT) / 100)
+            rate = float((self.base_rate * ELEPHANT_PERCENT) / 100.0)
         else:
-            rate = float((self.base_rate * MICE_PERCENT) / 100)
+            rate = float((self.base_rate * MICE_PERCENT) / 100.0)
 
         flow_ranges = self.__create_range_for_flows(flows, base_src_ip)
         num_flow_ranges = len(flow_ranges)

@@ -87,7 +87,6 @@ int probabilistic_cm_sampling(struct xdp_md *ctx) {
     __u32 sampling_scale = 0;
     __u32 sampling_percentage = sampling_lookup(&flow_key, &sampling_scale);
     if (sampling_percentage > 0) {
-        __u32 prandom = bpf_get_prandom_u32() % 100;
         if (bpf_get_prandom_u32() % sampling_scale < sampling_percentage) {
             return XDP_DROP;
         }

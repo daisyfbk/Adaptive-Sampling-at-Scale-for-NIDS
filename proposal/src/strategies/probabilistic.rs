@@ -75,6 +75,11 @@ impl ProbabilisticSampling {
                 flow_percent_used += node.percentage;
 
                 let percent_to_sample = self.percentage_to_sample(node.percentage, SCALE) as u32;
+
+                if count < 25{
+                    println!("Flow key {:?} has percentage used {} with {} packets. Calculated percentage to sample: {}.", node.flow_key, node.percentage, node.num_packets, percent_to_sample);
+                }
+                
                 let mut sampling_config = Vec::new();
                 sampling_config.extend_from_slice(&percent_to_sample.to_le_bytes());
                 sampling_config.extend_from_slice(&SCALE.to_le_bytes());

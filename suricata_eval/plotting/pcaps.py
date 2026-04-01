@@ -211,10 +211,10 @@ def process_non_baseline(input_folder, mice_flows, cores, parsed_results, no_mic
             for loop_folder in os.listdir(strategy_path):
                 final_folder_path = os.path.join(strategy_path, loop_folder)
                 
-                if no_mice_flows:
-                    background_tx = parse_pktgen_log(final_folder_path)
-                else:
-                    background_tx = parse_trex_log(final_folder_path)
+                # if no_mice_flows:
+                #     background_tx = parse_pktgen_log(final_folder_path)
+                # else:
+                background_tx = parse_trex_log(final_folder_path)
 
                 total_tx_packets = parse_tcpreplay(final_folder_path)
                 if background_tx > 0:

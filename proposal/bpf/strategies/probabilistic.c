@@ -8,7 +8,8 @@
 
 #include "../parser.h"
 
-#define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
+#define FLOW_WINDOW_SIZE_NS 1000000000 /* 1 seconds in nanoseconds */
+#define FLOW_ENTRIES 131072
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -34,7 +35,7 @@ struct {
     __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
-    __uint(max_entries, 65535); 
+    __uint(max_entries, FLOW_ENTRIES); 
 } flow_monitor SEC(".maps");
 
 
@@ -47,10 +48,8 @@ struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, five_tuple);
     __type(value, flow_sampling_config);
-    __uint(max_entries, 65535); 
+    __uint(max_entries, FLOW_ENTRIES); 
 } flows_to_sample SEC(".maps");
-
-
 
 SEC("xdp")
 int probabilistic_sampling(struct xdp_md *ctx) {

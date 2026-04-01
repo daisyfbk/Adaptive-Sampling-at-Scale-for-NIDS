@@ -104,7 +104,7 @@ outputs:
       # the following are valid when type: syslog above
       #identity: "suricata"
       #facility: local5
-      #level: Info ## possible levels: Emergency, Alert, Critical,
+      level: Debug ## possible levels: Emergency, Alert, Critical,
                    ## Error, Warning, Notice, Info, Debug
       #ethernet: no  # log ethernet header in events when available
       #redis:
@@ -592,7 +592,7 @@ logging:
   # compiled with the --enable-debug configure option.
   #
   # This value is overridden by the SC_LOG_LEVEL env var.
-  default-log-level: notice
+  default-log-level: debug
 
   # The default output format.  Optional parameter, should default to
   # something reasonable if not provided.  Can be overridden in an
@@ -624,7 +624,7 @@ logging:
   - file:
       enabled: yes
       append: no
-      level: info
+      level: debug
       filename: suricata.log
       # format: "[%i - %m] %z %d: %S: %M"
       # type: json

@@ -30,16 +30,16 @@ use crate::utils::btree_node::BTreeNode;
 use crate::utils::btree_node_cm::BTreeNodeCM;
 use crate::utils::monitoring::{monitor_dropped_packets_from_suricata_folder, monitor_cpus};
 use crate::strategies::probabilistic::ProbabilisticSampling;
-use crate::strategies::probabilistic_cm::{N_HASHES, COUNTMIN_SIZE, ProbabilisticSamplingCm};
+use crate::strategies::probabilistic_cm::{COUNTMIN_SIZE, ProbabilisticSamplingCm};
 
 const CPU_MONITORING_INTERVAL: u64 = 1000; // in milliseconds
-const INCREASE_CPU_USAGE_THRESHOLD: f32 = 5.0; // CPU usage percentage threshold to increase sampling
-const DECREASE_CPU_USAGE_THRESHOLD: f32 = 2.0; // CPU usage percentage threshold to decrease sampling
+const INCREASE_CPU_USAGE_THRESHOLD: f32 = 80.0; // CPU usage percentage threshold to increase sampling
+const DECREASE_CPU_USAGE_THRESHOLD: f32 = 10.0; // CPU usage percentage threshold to decrease sampling
 
 const DROPPED_PACKETS_MONITORING_INTERVAL: u64 = 2500; // in milliseconds
 const DROPPED_PACKETS_THRESHOLD: u64 = 1; // Percent of dropped packets from Suricata to trigger sampling adjustments
 
-const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 90.0; // Example threshold for identifying problematic flows
+const TRAFFIC_THRESHOLD_PERCENTAGE: f64 = 95.0; // Example threshold for identifying problematic flows
 
 
 trait SamplingStrategy {
@@ -132,6 +132,7 @@ fn get_total_packets(bpf_object: &libbpf_rs::Object) -> u32 {
     total_packets
 }
 
+
 fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
     let total_packets = get_total_packets(bpf_object);
     if total_packets == 0 {
@@ -139,8 +140,10 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
         return BTreeSet::<BTreeNode>::new();
     }
 
+    println!("Total packets observed: {}. Finding top flows...", total_packets);
+
     let mut problematic_flows = BTreeSet::<BTreeNode>::new();
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         for key in map.keys() {
             if let Ok(Some(value)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 if value.is_empty() == false && value.len() >= 12 {
@@ -166,29 +169,36 @@ fn find_top_flows_from_cm(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNodeC
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
         let mut hash_id = 0;
         let mut hash_array_pos = 0;
-        let values = map.lookup_batch(N_HASHES*COUNTMIN_SIZE as u32, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY).expect("Failed to lookup batch from countmin map");
-        for (key, cm_entry) in values {
-            if cm_entry.is_empty() == false && cm_entry.len() >= 12 {
-                let key_as_int: u32 = u32::from_le_bytes([key[0], key[1], key[2], key[3]]);
-                if key_as_int > 0 && key_as_int % COUNTMIN_SIZE == 0 {
-                    hash_id+=1;
-                    hash_array_pos = 0;
-                }
-            
-                let packet_count = u32::from_le_bytes([cm_entry[0], cm_entry[1], cm_entry[2], cm_entry[3]]);
-                if packet_count == 0 {
-                    hash_array_pos += 1;
-                    continue;
-                }
+
+        let countmin_entry_size = 12;
+        let key = (0u32).to_le_bytes().to_vec();
+        if let Some(countmin) = map.lookup(&key, libbpf_rs::MapFlags::ANY).expect("Failed to lookup batch from countmin map") {
+            let mut array_pos = 0;
+            for cm_entry in countmin.chunks(countmin_entry_size) {
+                if cm_entry.is_empty() == false && cm_entry.len() >= 12 {
+                    if array_pos > 0 && array_pos % COUNTMIN_SIZE == 0 {
+                        hash_id+=1;
+                        hash_array_pos = 0;
+                    }
                 
-                let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
-                problematic_flows.insert(BTreeNodeCM { percentage, num_packets: packet_count as u64, hash_id, hash_array_pos});
-                hash_array_pos += 1;
+                    let packet_count = u32::from_le_bytes([cm_entry[0], cm_entry[1], cm_entry[2], cm_entry[3]]);
+                    if packet_count == 0 {
+                        hash_array_pos += 1;
+                        array_pos += 1;
+                        continue;
+                    }
+                    
+                    let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
+                    problematic_flows.insert(BTreeNodeCM { percentage, num_packets: packet_count as u64, hash_id, hash_array_pos});
+                    hash_array_pos += 1;
+                    array_pos += 1;
+                }
             }
         }
     }
     problematic_flows
 }
+
 
 fn main() {
     let args = process_args();
