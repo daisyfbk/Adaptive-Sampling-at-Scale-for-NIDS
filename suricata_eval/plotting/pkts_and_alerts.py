@@ -210,12 +210,8 @@ def process_non_baseline(input_folder, mice_flows, cores, parsed_results, no_mic
             
             for loop_folder in os.listdir(strategy_path):
                 final_folder_path = os.path.join(strategy_path, loop_folder)
-                
-                # if no_mice_flows:
-                #     background_tx = parse_pktgen_log(final_folder_path)
-                # else:
+               
                 background_tx = parse_trex_log(final_folder_path)
-
                 total_tx_packets = parse_tcpreplay(final_folder_path)
                 if background_tx > 0:
                     total_tx_packets += background_tx
@@ -322,8 +318,9 @@ def get_strategies_and_names(parsed_results, mice_flows, core_num):
             n = split_text[-2]
             t = split_text[-1]
             strategies_names.append(f"Packet Sample\nN={n},T={t}s")
-        else:
-            strategies_names.append(strategy.replace("_", " ").title())
+        elif "proposal" in strategy:
+            split_text = strategy.split("_", 1)
+            strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
     return strategies, strategies_names
 
 def compute_metrics(parsed_results, mice_flows, core_num, strategies, mode):
@@ -512,27 +509,6 @@ def main():
 
     args = parser.parse_args()
     parsed_results = parse_folders(args.input_folder, args.no_mice_flows)
-    # proposal_results = parsed_results["50000_mice"]["8"].get("proposal", [])
-    # not_in_proposal = 0
-    # for alerts in parsed_results["baseline"]["unique_alerts"]:
-    #     flow = alerts.split(" - ")[0]
-    #     signature = alerts.split(" - ")[1]
-    #     if flow not in proposal_results[0]["flows"]:
-    #         print("Flow in alerts's baseline but not in proposal:", flow)
-    #         not_in_proposal += 1
-
-    # print(f"Number of flows in alerts but not in proposal: {not_in_proposal}")
-
-    # flow_sample = parsed_results["50000_mice"]["8"].get("flow_sample_25_5", [])
-    # not_in_flow_sample = 0
-    # for alerts in parsed_results["baseline"]["unique_alerts"]:
-    #     flow = alerts.split(" - ")[0]
-    #     signature = alerts.split(" - ")[1]
-    #     if flow not in flow_sample[0]["flows"]:
-    #         print("Flow in alerts's baseline but not in flow sample:", flow)
-    #         not_in_flow_sample += 1
-
-    # print(f"Number of flows in alerts but not in flow sample 25,5s: {not_in_flow_sample}")
 
     plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
     plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")

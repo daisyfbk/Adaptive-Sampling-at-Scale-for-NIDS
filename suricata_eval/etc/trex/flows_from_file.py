@@ -31,7 +31,6 @@ class FlowGen(object):
         amt_packets = 0
         total_bytes = 0
 
-        biggest_amt_packets = 0
         with open(distribution_file, 'r') as f:
             for line in f:
                 line = line.strip()
@@ -43,11 +42,7 @@ class FlowGen(object):
                     amt_packets += num_packets
                     total_bytes += num_bytes
 
-                    if num_packets > biggest_amt_packets:
-                        biggest_amt_packets = num_packets
-
         print("Unique flows loaded from file: %d, total flows: %d, total packets: %d, total bytes: %d" % (len(flows), amt_flows, amt_packets, total_bytes))
-        print("Biggest amount of packets in a flow is %d" % biggest_amt_packets)
         return flows, amt_packets, total_bytes
     
 

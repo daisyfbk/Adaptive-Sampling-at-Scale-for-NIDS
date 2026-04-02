@@ -7,7 +7,7 @@ use libbpf_rs::MapCore;
 use crate::utils::btree_node::BTreeNode;
 
 const MIN_K: u32 = 10;
-const MAX_K: u32 = 8200;
+const MAX_K: u32 = 8198;
 
 const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
@@ -15,9 +15,9 @@ pub struct ProbabilisticSampling{
     traffic_threshold_percentage: f64,
     pub k: u32,
     times_k_was_increased: u8,
+    hard_start: bool,
     pub flows_to_sample: HashSet<Vec<u8>>,
     sampling_rate_history: HashMap<Vec<u8>, Vec<(u8, u32)>>,
-    hard_start: bool,
 }
 
 impl ProbabilisticSampling {
@@ -26,24 +26,47 @@ impl ProbabilisticSampling {
             traffic_threshold_percentage: traffic_threshold,
             k: MIN_K,
             times_k_was_increased: 0,
+            hard_start: false,
             flows_to_sample: HashSet::new(),
             sampling_rate_history: HashMap::new(),
-            hard_start: false,
         }
     }
 
-    fn increase_k(&mut self) {
-        if self.k < MAX_K {
-            self.times_k_was_increased += 1;
-            self.k = self.k + 2u32.pow(self.times_k_was_increased as u32);
+    pub fn increase_k(&mut self, hard_start: bool) {
+        if hard_start {
+            self.hard_start = true;
+            self.k = MAX_K;
+            self.times_k_was_increased = (MAX_K as f64 / 2.0).log2() as u8; // Set k to the value it would have if we had increased it from MIN_K to MAX_K
+        }else{
+            if self.k < MAX_K {
+                self.times_k_was_increased += 1;
+                self.k = self.k + 2u32.pow(self.times_k_was_increased as u32);
+            }
         }
+
+        println!("Increased sample with {} hard_start. New k value: {} {}", hard_start, self.k, self.times_k_was_increased);
     }
 
-    fn decrease_k(&mut self) {
-        if self.k > MIN_K {
-            self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
-            self.times_k_was_increased -= 1;
+    pub fn decrease_k(&mut self, hard_stop: bool) {
+        if self.hard_start && !hard_stop {
+            println!("Hard start was enabled, but hard stop is not enabled. No decreases will be made.");
+            return;
         }
+
+        println!("Decreasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
+
+        if self.hard_start && hard_stop {
+            self.hard_start = false;
+            self.k = MAX_K;
+            self.times_k_was_increased = (MAX_K as f64 / 2.0).log2() as u8; // Reset k to the value it would have if we had increased it from MIN_K to MAX_K
+        }else{
+            if self.k > MIN_K {
+                self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
+                self.times_k_was_increased -= 1;
+            }
+        }
+        println!("Decreasing sampling. New k value: {} {}", self.k, self.times_k_was_increased);
+
     }
 
     fn percentage_to_sample(&self, flow_percentage: f64, scale: u32) -> f64 {
@@ -52,16 +75,8 @@ impl ProbabilisticSampling {
         return scale as f64 * (1.0 - std::f64::consts::E.powf(k_2*flow_percentage));
     }
 
-    pub fn increase_sampling(&mut self, flows_ordered_by_size: &BTreeSet<BTreeNode>, bpf_object: &libbpf_rs::Object, hard_start: bool) {
-        println!("Number of flows currently being sampled: {}. Current traffic percentage being sampled: {:.2}%.", self.flows_to_sample.len(), flows_ordered_by_size.iter().filter(|node| self.flows_to_sample.contains(&node.flow_key)).map(|node| node.percentage).sum::<f64>());
-        /* Hard start for when there are dropped packets */
-        if hard_start {
-            while self.k < MAX_K {
-                self.increase_k();
-            }
-            self.hard_start = true;
-        }
-
+    pub fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, ordered_flows: BTreeSet<BTreeNode>) {
+        println!("Number of flows currently being sampled: {}. Current traffic percentage being sampled: {:.2}%.", self.flows_to_sample.len(), ordered_flows.iter().filter(|node| self.flows_to_sample.contains(&node.flow_key)).map(|node| node.percentage).sum::<f64>());
         /* Updating flows_to_sample map with a sampling rate bigger than the one used before */
         let mut flow_percent_used = 0.0;
         let mut flow_sizes_in_pkts: Vec<u64> = Vec::new();
@@ -70,7 +85,7 @@ impl ProbabilisticSampling {
         println!("Increasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
             let mut count: u32 = 0;
-            for node in flows_ordered_by_size.iter().rev() {
+            for node in ordered_flows.iter().rev() {
                 let key = node.flow_key.clone();
                 flow_percent_used += node.percentage;
 
@@ -113,29 +128,13 @@ impl ProbabilisticSampling {
             }
             println!("Avg node percentage: {:.6}%. Avg sampling percentage: {:.6}%. Avg flow size in packets: {:.2}", node_percentage.iter().sum::<f64>() / node_percentage.len() as f64, sampling_percentage.iter().sum::<f64>() / sampling_percentage.len() as f64, flow_sizes_in_pkts.iter().sum::<u64>() as f64 / flow_sizes_in_pkts.len() as f64);
         }
-        self.increase_k();
     }
 
-
-    pub fn decrease_sampling(&mut self, bpf_object: &libbpf_rs::Object, hard_stop: bool) {
+    pub fn decrease_sampling(&mut self, bpf_object: &libbpf_rs::Object) {
         if self.flows_to_sample.len() == 0 {
             println!("No flows being sampled. No further decreases will be made.");
             return;
         }
-
-        if self.hard_start && !hard_stop {
-            println!("Hard start was enabled, but hard stop is not enabled. No decreases will be made.");
-            return;
-        }
-
-        if hard_stop {
-            self.hard_start = false;
-            self.k = MAX_K
-        }
-
-        println!("Decreasing sampling. Current k value: {} {}", self.k, self.times_k_was_increased);
-        self.decrease_k();
-        println!("Decreasing sampling. New k value: {} {}", self.k, self.times_k_was_increased);
 
         /* Resetting flows_to_sample map if we are at the initial state */
         if self.times_k_was_increased == 0 {

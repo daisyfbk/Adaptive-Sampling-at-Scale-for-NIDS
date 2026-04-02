@@ -1,3 +1,4 @@
+#[derive(Debug, Clone)]
 pub struct BTreeNode {
     pub percentage: f64,
     pub num_packets: u64,

@@ -19,6 +19,8 @@ BASE_SRC_IP ="172.16.0.0"
 START_PORT = 20
 END_PORT = 65535
 
+RATE = 60
+
 class FlowGen(object):
     def __init__(self, file_with_flows, flow_stats="fs"):
         self.flow_stats = flow_stats
@@ -30,17 +32,10 @@ class FlowGen(object):
         start_port = START_PORT
         end_port = START_PORT
 
-        total_rate = 0
-
         for flow_config in self.flows:
             packets_to_send, bytes_to_send = flow_config
             bytes_per_packet = int(bytes_to_send / packets_to_send if packets_to_send > 0 else 0)
-            if bytes_per_packet < 64:
-                packets_to_send = math.ceil(bytes_to_send / 64)
-            elif bytes_per_packet > 1522:
-                packets_to_send = math.ceil(bytes_to_send / 1522)
 
-            # print("Creating stream for flow config with %d packets and %d bytes where %d flow(s)" % (packets_to_send, bytes_to_send, self.flows[flow_config]))
             num_flows = self.flows[flow_config]
             if num_flows + start_port > END_PORT:
                 i = 0
@@ -48,7 +43,7 @@ class FlowGen(object):
                     streams.append({'ip_src': src_ip, 
                             'min_port': start_port, 
                             'max_port': min(start_port + num_flows, END_PORT),
-                            'rate': bytes_to_send*60/self.total_bytes,
+                            'rate': bytes_to_send*RATE/self.total_bytes,
                             "bytes_per_packet": bytes_per_packet})
 
                     num_flows -= (END_PORT - start_port - 1)
@@ -60,10 +55,8 @@ class FlowGen(object):
                 streams.append({'ip_src': src_ip,
                         'min_port': start_port, 
                         'max_port': end_port,
-                        'rate': bytes_to_send*60/self.total_bytes,
+                        'rate': num_flows*bytes_to_send*RATE/self.total_bytes,
                         "bytes_per_packet": bytes_per_packet})
-                total_rate += bytes_to_send*60/self.total_bytes
-
                 new_start = end_port + 1
                 if new_start >= END_PORT:
                     src_ip = str(ipaddress.ip_address(src_ip) + 1)
@@ -71,9 +64,22 @@ class FlowGen(object):
                 else:
                     start_port = new_start     
 
-
-        print("Total rate for all streams: %.10f" % total_rate)
         return streams
+
+
+    def __create_pkt(self, protocol, pkt_size=0):
+        base_pkt_len = len(Ether()/IP()/TCP()) if protocol == "tcp" else len(Ether()/IP()/UDP())
+            
+        payload_data_len = max(0, pkt_size - base_pkt_len - 4)
+        payload = ''.join(random.choices(string.ascii_letters, k=payload_data_len))
+
+        if protocol == "tcp":
+            pkt = Ether()/IP(dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT)/payload
+        else:
+            pkt = Ether()/IP(dst=BASE_DST_IP)/UDP(sport=START_PORT, dport=START_PORT)/payload
+
+        return pkt
+
 
 
     def get_flows_with_bursts(self, pg_id=0):
@@ -81,8 +87,6 @@ class FlowGen(object):
             stl_flow = None
         elif self.flow_stats == 'fs':
             stl_flow = STLFlowStats(pg_id=pg_id)
-        elif self.flow_stats == 'fsl':
-            stl_flow = STLFlowLatencyStats(pg_id=pg_id)
         else:
             raise Exception("FLOW '%s' not available" % self.flow_stats)
         
@@ -105,12 +109,12 @@ class FlowGen(object):
                 vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
                 vm_var.fix_chksum()
                 
-                mode = STLMultiBurst(pkts_per_burst=int(rate * 1000), 
+                mode = STLTXMultiBurst(pkts_per_burst=int(rate * 1000), 
                                     ibg=step_duration * 1e6, 
                                     count=1)
                 
-                pkt = Ether()/IP(dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT)
-                stream = STLStream(name=f"ramp_{stream_id}", packet=STLPktBuilder(pkt=pkt, vm=vm_var), 
+                pkt = self.__create_pkt("tcp", pkt_size=range_["bytes_per_packet"])
+                stream = STLStream(name=f"ramp_{stream_id}", packet=pkt, 
                                 mode=mode, isg=current_isg, flow_stats=stl_flow)
                 final_flows.append(stream)
                 stream_id += 1
@@ -127,12 +131,12 @@ class FlowGen(object):
                 vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
                 vm_var.fix_chksum()
                 
-                mode = STLMultiBurst(pkts_per_burst=int(burst_rate * 1000), 
+                mode = STLTXMultiBurst(pkts_per_burst=int(burst_rate * 1000), 
                                     ibg=burst_duration * 1e6, 
                                     count=1)
                 
-                pkt = Ether()/IP(dst=BASE_DST_IP)/TCP(sport=START_PORT, dport=START_PORT)
-                stream = STLStream(name=f"burst_{stream_id}", packet=STLPktBuilder(pkt=pkt, vm=vm_var), 
+                pkt = self.__create_pkt("tcp", pkt_size=range_["bytes_per_packet"])
+                stream = STLStream(name=f"burst_{stream_id}", packet=pkt, 
                                 mode=mode, isg=current_isg, flow_stats=stl_flow)
                 final_flows.append(stream)
                 stream_id += 1

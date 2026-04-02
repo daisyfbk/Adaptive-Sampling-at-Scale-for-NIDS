@@ -49,8 +49,8 @@ flow_sample_configs=("100 1" "50 2.5" "25 5")
 packet_sample_configs=("1000 0.01" "500 0.01" "100 0.01")
 
 # Small Elephants
-elephant_flows=(5)
-mice_flows_values=(10000) #(50000)
+elephant_flows=(1000)
+mice_flows_values=(50000) #(50000)
 
 # Big elephants
 # elephant_flows=(10)
@@ -66,7 +66,7 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        if [[ $sampling_mode == "no_sampling" || $sampling_mode == "packet_sample" ]]; then
+        if [[ $sampling_mode != "proposal" ]]; then
             continue
         fi
 
@@ -87,6 +87,7 @@ for threads in "${suricata_threads[@]}"; do
 
         echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
         for sample_config in "${sampling_configs[@]}"; do
+            echo "Sample config: $sample_config"
             # Update the sampling config in the JSON configuration file (only for sampling modes)
             if [[ $sampling_mode == *"flow_sample"* || $sampling_mode == *"packet_sample"* ]]; then
                 read -r packets window_size <<< "$sample_config"
@@ -168,6 +169,7 @@ for threads in "${suricata_threads[@]}"; do
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
+                    exit
                 done
             done
         done    

@@ -26,7 +26,7 @@ ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 # Cores setup
 
 tcpreplay_cores="1-4"
-trex_cores="0-16"
+trex_cores="0-8"
 
 rx_nic_cores="9-47"
 rx_nic_cores_num=39
@@ -59,9 +59,9 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # if [[ $sampling_mode != "proposal" ]]; then
-        #     continue
-        # fi
+        if [[ $sampling_mode == "proposal" || $sampling_mode == "no_sampling" ]]; then
+            continue
+        fi
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
             sampling_configs=("${flow_sample_configs[@]}")
@@ -159,7 +159,6 @@ for threads in "${suricata_threads[@]}"; do
 
                 sleep 5
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' - 
-                exit
             done
         done    
     done

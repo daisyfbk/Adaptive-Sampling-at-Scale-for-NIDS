@@ -19,8 +19,8 @@ BASE_DST_IP="192.168.0.0"
 START_PORT = 20
 END_PORT = 65535
 
-MICE_PERCENT = 10
-ELEPHANT_PERCENT = 90
+MICE_PERCENT = 70
+ELEPHANT_PERCENT = 30
 
 class FlowGen(object):
     def __init__(self, rate, flow_stats="fs"):

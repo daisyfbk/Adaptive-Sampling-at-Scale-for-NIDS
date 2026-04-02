@@ -1,3 +1,4 @@
+#[derive(Debug, Clone)]
 pub struct BTreeNodeCM{
     pub percentage: f64,
     pub num_packets: u64,
@@ -9,7 +10,7 @@ impl PartialEq for BTreeNodeCM {
     fn eq(&self, other: &Self) -> bool {
         self.percentage.to_bits() == other.percentage.to_bits() &&
         self.hash_id == other.hash_id && 
-        self.hash_array_pos == self.hash_array_pos &&
+        self.hash_array_pos == other.hash_array_pos &&
         self.num_packets == other.num_packets
     }
 }

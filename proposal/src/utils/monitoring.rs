@@ -3,7 +3,7 @@ use sysinfo::System;
 
 use std::fs::File;
 
-pub fn monitor_dropped_packets_from_suricata_folder(suricata_folder: &str, prev_packet_count: &u64, prev_drop_count: &u64) -> Option<(u64, u64, u64)> {
+pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &u64, prev_drop_count: &u64) -> Option<(u64, u64, u64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
 
     if let Ok(file) = File::open(&stats_file) {

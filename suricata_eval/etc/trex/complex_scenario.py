@@ -6,20 +6,19 @@ sys.path.append("/opt/trex/v3.08/trex_client/interactive/trex/examples/stl/")
 import stl_path
 from trex.stl.api import *
 import argparse
-import math
 import ipaddress
 import json
 import string
 import random
 import time
 
-PKT_SIZE=1518
-
 BASE_DST_IP="192.168.0.0"
 BASE_SRC_IP ="172.16.0.0"
 
 START_PORT = 20
 END_PORT = 65535
+
+RATE = 60
 
 class FlowGen(object):
     def __init__(self, file_with_flows, flow_stats="fs"):
@@ -53,16 +52,10 @@ class FlowGen(object):
         start_port = START_PORT
         end_port = START_PORT
 
-        total_rate = 0
-
         for flow_config in self.flows:
             packets_to_send, bytes_to_send = flow_config
             bytes_per_packet = int(bytes_to_send / packets_to_send if packets_to_send > 0 else 0)
-            if bytes_per_packet < 64:
-                packets_to_send = math.ceil(bytes_to_send / 64)
-            elif bytes_per_packet > 1522:
-                packets_to_send = math.ceil(bytes_to_send / 1522)
-
+        
             # print("Creating stream for flow config with %d packets and %d bytes where %d flow(s)" % (packets_to_send, bytes_to_send, self.flows[flow_config]))
             num_flows = self.flows[flow_config]
             if num_flows + start_port > END_PORT:
@@ -71,7 +64,7 @@ class FlowGen(object):
                     streams.append({'ip_src': src_ip, 
                             'min_port': start_port, 
                             'max_port': min(start_port + num_flows, END_PORT),
-                            'rate': bytes_to_send*60/self.total_bytes,
+                            'rate': bytes_to_send*RATE/self.total_bytes,
                             "bytes_per_packet": bytes_per_packet})
 
                     num_flows -= (END_PORT - start_port - 1)
@@ -83,10 +76,8 @@ class FlowGen(object):
                 streams.append({'ip_src': src_ip,
                         'min_port': start_port, 
                         'max_port': end_port,
-                        'rate': bytes_to_send*60/self.total_bytes,
+                        'rate': num_flows*bytes_to_send*RATE/self.total_bytes,
                         "bytes_per_packet": bytes_per_packet})
-                total_rate += bytes_to_send*60/self.total_bytes
-
                 new_start = end_port + 1
                 if new_start >= END_PORT:
                     src_ip = str(ipaddress.ip_address(src_ip) + 1)
@@ -94,8 +85,6 @@ class FlowGen(object):
                 else:
                     start_port = new_start     
 
-
-        print("Total rate for all streams: %.10f" % total_rate)
         return streams
 
     
@@ -118,15 +107,12 @@ class FlowGen(object):
             stl_flow = None
         elif self.flow_stats == 'fs':
             stl_flow = STLFlowStats(pg_id=pg_id)
-        elif self.flow_stats == 'fsl':
-            stl_flow = STLFlowLatencyStats(pg_id=pg_id)
         else:
             raise Exception("FLOW '%s' not available" % self.flow_stats)
         
         final_flows = []
         for range_ in self.__create_range_for_flows():
             vm_var = STLVM()
-            # print(f"Port max: {range_['max_port']}, port max size in bytes {getsizeof(range_['max_port'])}")
             vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
             vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
             vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
