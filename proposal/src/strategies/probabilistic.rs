@@ -76,6 +76,7 @@ impl ProbabilisticSampling {
         /* Updating flows_to_sample map with a sampling rate bigger than the one used before */
         let mut flow_percent_used = 0.0;
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
+            println!("(Sampling) Timestamp {} - Amount of entries to check the sampling {}...", chrono::Utc::now().timestamp_millis(), ordered_flows.len());
             for node in ordered_flows.iter().rev() {
                 let key = node.flow_key.clone();
                 flow_percent_used += node.percentage;
@@ -88,7 +89,7 @@ impl ProbabilisticSampling {
                     println!("Failed to update flows_to_sample map for flow {:?} with error: {:?}", key, e);
                     continue;
                 }
-                
+
                 self.flows_to_sample.insert(key.clone());
                 if self.sampling_rate_history.contains_key(&key) {
                     if let Some(last_entry) = self.sampling_rate_history.get(&key).unwrap().last() {
@@ -101,6 +102,7 @@ impl ProbabilisticSampling {
                 }
 
                 if flow_percent_used >= self.traffic_threshold_percentage {
+                    println!("(Sampling) Timestamp {} - Reached traffic threshold percentage: {}%. Stopping to add more flows to sampling.", chrono::Utc::now().timestamp_millis(), flow_percent_used);
                     break;
                 }
             }

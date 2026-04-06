@@ -16,7 +16,7 @@ const SAMPLING_MAP_KEY_SIZE: usize = 4;
 const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale
 
 pub const N_HASHES: u32 = 4;
-pub const COUNTMIN_SIZE: u32 = 32768;
+pub const COUNTMIN_SIZE: u32 = 10;
 
 pub struct ProbabilisticSamplingCm{
     traffic_threshold_percentage: f64,
@@ -146,8 +146,8 @@ impl ProbabilisticSamplingCm {
                     return;
                 }
                 let flattened_keys: Vec<u8> = self.cm_pos_to_sample.iter().flatten().cloned().collect();
-                let flattened_values: Vec<u8> = vec![0u8; flattened_keys.len()*SAMPLING_MAP_VALUE_SIZE]; // Assuming the value is 0 for all keys
-                match sampling_map.update_batch(&flattened_keys, &flattened_values, (self.cm_pos_to_sample.len()*SAMPLING_MAP_KEY_SIZE) as u32,  libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY) {
+                let flattened_values: Vec<u8> = vec![0u8; self.cm_pos_to_sample.len()*SAMPLING_MAP_VALUE_SIZE]; // Assuming the value is 0 for all keys
+                match sampling_map.update_batch(&flattened_keys, &flattened_values, self.cm_pos_to_sample.len() as u32,  libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY) {
                     Ok(_) => eprintln!("Successfully reset cm_pos_to_sample map."),
                     Err(e) => eprintln!("Failed to reset cm_pos_to_sample map: {}.", e),
                 }

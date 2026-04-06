@@ -8,12 +8,11 @@
 
 #include "fast_hash.h"
 #include "hash.h"
-//#include "five_tuple.h"
 
 #define UINT_MAX 4294967295U
 
 #define N_HASHES 4
-#define COUNTMIN_SIZE 32768
+#define COUNTMIN_SIZE 10 //32768
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 
@@ -97,7 +96,6 @@ static __u32 sampling_lookup(five_tuple *key, __u32 *sampling_scale){
         if (position >= N_HASHES*COUNTMIN_SIZE) return 0;
 
         sampling_entry *entry = bpf_map_lookup_elem(&cm_pos_to_sample, &position);
-
         if (entry && entry->percentage_to_sample < min_sampling_percentage) {
             min_sampling_percentage = entry->percentage_to_sample;
             *sampling_scale = entry->scale;
@@ -106,7 +104,6 @@ static __u32 sampling_lookup(five_tuple *key, __u32 *sampling_scale){
         i++;
         if (i >= N_HASHES) break;
     }
-    
     return min_sampling_percentage;
 }
 

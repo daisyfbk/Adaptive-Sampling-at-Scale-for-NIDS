@@ -7,8 +7,8 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &
     let stats_file = format!("{}/stats.log", suricata_folder);
 
     if let Ok(file) = File::open(&stats_file) {
-        let mut total_packets = 0;
-        let mut total_drops = 0;
+        let mut new_packets = 0;
+        let mut new_drops = 0;
 
         let file = BufReader::new(file);
         let mut lines: Vec<String> = file.lines().filter_map(|line| line.ok()).collect();
@@ -18,7 +18,7 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &
                 if let Some(num_str) = line.split_whitespace().last() {
                     let num_str = num_str.trim_end_matches(',');
                     if let Ok(packets) = num_str.parse::<u64>() {
-                        total_packets = packets;
+                        new_packets = packets;
                     }
                 }
                 break;
@@ -27,26 +27,26 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &
                 if let Some(num_str) = line.split_whitespace().last() {
                     let num_str = num_str.trim_end_matches(',');
                     if let Ok(drops) = num_str.parse::<u64>() {
-                        total_drops = drops;
+                        new_drops = drops;
                     }
                 }
             }
         }
 
-        if total_packets == 0 || total_packets == *prev_packet_count {
+        if new_packets == 0 || new_packets == *prev_packet_count {
             return None;
         }
 
-        let new_packets = total_packets - *prev_packet_count;
-        let new_drops = total_drops - *prev_drop_count;
+        let delta_packets = new_packets - *prev_packet_count;
+        let delta_drops = new_drops - *prev_drop_count;
         if *prev_packet_count > 0u64 {
             println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
         }
 
-        println!("  New packets: {}, New drops: {}, Drop percentage: {}%", new_packets, new_drops, (100*new_drops)/new_packets);
-        return Some(((100*new_drops)/new_packets, new_packets, new_drops));
+        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, (100*delta_drops)/delta_packets);
+        return Some((delta_packets, delta_drops, (100*delta_drops)/delta_packets));
     } else {
-        println!("Failed to open {}", stats_file);
+        eprintln!("Failed to open {}", stats_file);
     }
 
     return None;
