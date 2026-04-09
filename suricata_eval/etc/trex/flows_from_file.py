@@ -47,7 +47,7 @@ class FlowGen(object):
         print("Unique flows loaded from file: %d, total flows: %d, total packets: %d, total bytes: %d" % (len(flows), amt_flows, amt_packets, total_bytes))
         return flows, amt_packets, total_bytes
 
-    def __create_range_for_streams(self, base_src_ip=BASE_SRC_IP):
+    def __create_range_for_streams(self, link_percentage, base_src_ip):
         streams = []
         src_ip = base_src_ip
         start_port = START_PORT
@@ -65,7 +65,7 @@ class FlowGen(object):
                         'ip_src': src_ip,
                         'min_port': start_port,
                         'max_port': start_port + flows_for_this_stream - 1,
-                        'rate': flows_for_this_stream * bytes_to_send * RATE / self.total_bytes,
+                        'rate': flows_for_this_stream * bytes_to_send * link_percentage / self.total_bytes,
                         'pkts_to_send': flows_for_this_stream * packets_to_send,
                         "bytes_per_packet": bytes_per_packet
                     })
@@ -80,7 +80,7 @@ class FlowGen(object):
                     'ip_src': src_ip,
                     'min_port': start_port,
                     'max_port': end_port,
-                    'rate': num_flows * bytes_to_send * RATE / self.total_bytes,
+                    'rate': num_flows * bytes_to_send * link_percentage / self.total_bytes,
                     'pkts_to_send': num_flows * packets_to_send,
                     "bytes_per_packet": bytes_per_packet
                 })
@@ -91,9 +91,8 @@ class FlowGen(object):
                     start_port = START_PORT + (new_start - END_PORT)
                 else:
                     start_port = new_start
-
-        print("Total rate for all flows is %f%%" % (sum([s['rate'] for s in streams])))
-        print("Biggest rate for a flow is %f%%" % (max([s['rate'] for s in streams])))
+        
+        print("Total percentage across all streams: %f" % sum([s['rate'] for s in streams]))
         return streams
 
     def __create_pkt(self, protocol, pkt_size=0):
@@ -109,31 +108,21 @@ class FlowGen(object):
 
         return pkt
 
-    def get_normal_streams(self):
-        final_flows = []
-        for range_ in self.__create_range_for_streams():
-            vm_var = STLVM()
-            vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
-            vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
-            vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
-            vm_var.fix_chksum()
+    def get_ramp_up_streams(self, link_percentage, duration, base_src_ip=BASE_SRC_IP ):
+        ranges = self.__create_range_for_streams(link_percentage, base_src_ip)
+        percent_per_sec = (link_percentage / duration) 
 
-            pkt = self.__create_pkt("tcp", pkt_size=range_["bytes_per_packet"])
-            stream = STLStream(packet=STLPktBuilder(pkt=pkt, vm=vm_var), 
-                               mode=STLTXCont(percentage = range_["rate"])
-                               )
-            final_flows.append(stream)
-
-        return final_flows
-
-    def get_ramp_up_streams(self, base_src_ip, duration, percentage):
-        ranges = self.__create_range_for_streams(base_src_ip)
-        streams_per_sec = len(ranges) / duration
-        percent_per_stream = (percentage / duration) / streams_per_sec
-
-        counter, isg = 0, 0  # in usec
+        percent_counter, isg = 0, 0  # in usec
         streams = []
-        for range_ in ranges:
+        i = 0
+        while i < len(ranges):
+            range_ = ranges[i]
+            # If previous stream had a percentage bigger than the per second value, wait the necessary time to send more streams
+            if percent_counter >= percent_per_sec:
+                isg += 1_000_000  # Increase 1 second in usec
+                percent_counter-= percent_per_sec
+                continue
+
             vm_var = STLVM()
             vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
             vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
@@ -143,21 +132,18 @@ class FlowGen(object):
             pkt = self.__create_pkt("tcp", pkt_size=range_["bytes_per_packet"])
             stream = STLStream(
                 packet=STLPktBuilder(pkt=pkt, vm=vm_var),
-                mode=STLTXCont(percentage=percent_per_stream),
+                mode=STLTXCont(percentage=range_["rate"]),
                 isg=isg
             )
             streams.append(stream)
+            percent_counter += range_["rate"]
+            i += 1
 
-            if counter >= streams_per_sec:
-                isg += 1_000_000  # Increase 1 second in usec
-                counter = 0
-            counter += 1
-
+        print("isg at the end of generation: %d seconds" % (isg / 1_000_000))
         return streams
 
-    def get_streams_within(self, base_src_ip, percentage, delay=0):
-        ranges = self.__create_range_for_streams(base_src_ip)
-        percent_per_stream = percentage / len(ranges)
+    def get_streams_with_delay(self, link_percentage, base_src_ip=BASE_SRC_IP, delay=0):
+        ranges = self.__create_range_for_streams(link_percentage, base_src_ip)
         streams = []
 
         for range_ in ranges:
@@ -170,7 +156,7 @@ class FlowGen(object):
             pkt = self.__create_pkt("tcp", pkt_size=range_["bytes_per_packet"])
             stream = STLStream(
                 packet=STLPktBuilder(pkt=pkt, vm=vm_var),
-                mode=STLTXCont(percentage=percent_per_stream),
+                mode=STLTXCont(percentage=range_["rate"]),
                 isg=delay * 1_000_000
             )
             streams.append(stream)
@@ -185,7 +171,7 @@ def run_normal(args):
         print("=== Starting TRex Client (Normal Mode) ===")
 
         flows_gen = FlowGen(args.flows_file)
-        flows = flows_gen.get_flows()
+        flows = flows_gen.get_streams_with_delay(link_percentage=RATE)
         c.connect()
         c.reset(ports=[args.port])
         c.add_streams(flows, ports=[args.port])
@@ -223,33 +209,34 @@ def run_complex(args):
         c.clear_stats()
 
         flows_gen = FlowGen(args.flows_file)
-        continous_flows = flows_gen.get_ramp_up_streams("172.16.0.0", duration=30, percentage=10)
-        baseline_flow = flows_gen.get_streams("172.26.0.0", percentage=1)
+        continous_flows = flows_gen.get_ramp_up_streams(link_percentage=20, base_src_ip=BASE_SRC_IP, duration=40)
+        baseline_flow = flows_gen.get_streams_with_delay(link_percentage=1, base_src_ip="172.20.0.0")
 
-        burst_rate = [1, 3, 6]
+        burst_link_percentages = [1, 3, 6]
         duration = 5
         burst_flows = []
-        for idx, rate in enumerate(burst_rate):
-            burst_flows.append(flows_gen.get_streams("172.30.0.0", percentage=rate, delay=idx * duration))
+        for idx, link_percentage in enumerate(burst_link_percentages):
+            ip = "172.%d.0.0" % (idx + 1)
+            burst_flows.append(flows_gen.get_streams_with_delay(link_percentage, ip, delay=idx * duration))
 
         print("\n=== CONTINUOUS PHASE ===")
         continous_ids = c.add_streams(continous_flows, ports=[args.port])
         print(f"Added {len(continous_flows)} continuous streams")
         start = time.time()
-        c.start(ports=[args.port], duration=30)
-        c.wait_on_traffic(ports=[args.port])
-
-        print("Dropping to 1 Gbps")
-        c.start(ports=[args.port], mult="1gbps", duration=10)
+        c.start(ports=[args.port], duration=40)
         c.wait_on_traffic(ports=[args.port])
         c.remove_streams(continous_ids, ports=[args.port])
 
-        print("\n=== BURST PHASE ===")
+        print("Dropping to 1 Gbps")
         c.add_streams(baseline_flow, ports=[args.port])
+        c.start(ports=[args.port], duration=5)
+        c.wait_on_traffic(ports=[args.port])
+
+        print("\n=== BURST PHASE ===")
         for burst in burst_flows:
             c.add_streams(burst, ports=[args.port])
 
-        c.start(ports=[args.port], duration=20)
+        c.start(ports=[args.port], duration=15)
         c.wait_on_traffic(ports=[args.port])
 
         print(f"Traffic generation completed in {time.time() - start} seconds")

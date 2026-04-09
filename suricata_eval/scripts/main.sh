@@ -55,9 +55,8 @@ bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 # Experiment settings
 loops=1
 time_to_monitor=80
-if [[ "$mode" == "normal" ]]; then
-    time_to_run=60
-fi
+time_to_run=60
+
 
 stategies=("no_sampling" "proposal" "flow_sample" "packet_sample") # Keep this order
 
@@ -76,9 +75,9 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        if [[ $sampling_mode != "no_sampling" ]]; then
-            continue
-        fi
+        # if [[ $sampling_mode != "no_sampling" ]]; then
+        #     continue
+        # fi
 
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
@@ -94,7 +93,6 @@ for threads in "${suricata_threads[@]}"; do
             unset sampling_config_file
         fi
 
-        printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
         echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
         for sample_config in "${sampling_configs[@]}"; do
             echo "Sample config: $sample_config"
@@ -109,6 +107,10 @@ for threads in "${suricata_threads[@]}"; do
 
             for i in $(seq 1 $loops); do
                 output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
+                if [[ $mode == "no_background" ]]; then
+                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/"loop_$i/"
+                fi
+
                 output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
                 if [[ $sampling_mode == *"flow_sample"* ]]; then
                     output_folder_final=$output_folder_temp/"flow_sample_${packets}_${window_size}"/"loop_$i/"
@@ -136,33 +138,30 @@ for threads in "${suricata_threads[@]}"; do
                 
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
-                echo "Started mpstat"
+                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                
+                echo "Starting mpstat and RX/TX monitoring..."
                 mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
-                echo "Setting up RX and TX monitors"
                 bash monitoring/monitor_interfaces.sh $suricata_interface $tx_interface $time_to_monitor "$output_folder_final" &
                 monitor_pid=$!
                 sleep 5
 
+                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 echo "Sending Traffic with TCPReplay..."
                 bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 $output_folder_final &
                 
                 # --- Mode-specific traffic generation and monitoring ---
                 if [[ "$mode" == "no_background" ]]; then
                     sleep 5
-                elif [[ "$mode" == "complex" || "$mode" == "normal" ]]; then
-                    echo "Configuring TRex..."
+                else
                     cd $trex_folder
                     sudo ./t-rex-64 -i > "$output_folder_final"/trex_server.log 2>&1 &
                     trex_pid=$!
                     sleep 5
 
                     cd $source_folder
-                    echo "Sending traffic with TRex..."
-                    if [[ $mode == "complex" ]]; then
-                        python3 ../etc/trex/complex_scenario.py -f $flows_file -l "$output_folder_final"/trex.log
-                    elif [[ "$mode" == "normal" ]]; then
-                        python3 ../etc/trex/flows_from_file_continous.py -d $time_to_run -f $flows_file -l "$output_folder_final"/trex.log
-                    fi
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    python3 ../etc/trex/flows_from_file.py -m $mode -d $time_to_run -f $flows_file -l "$output_folder_final"/trex.log
                 fi
 
                 # --- Cleanup ---

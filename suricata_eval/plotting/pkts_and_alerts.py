@@ -3,7 +3,6 @@ import os
 import json
 import re
 import matplotlib.pyplot as plt
-import matplotlib.lines as mlines
 import numpy as np
 
 def parse_suricata_log(path, name="suricata.log"):
@@ -488,8 +487,8 @@ def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
-
     args = parser.parse_args()
+    
     parsed_results = parse_folders(args.input_folder)
 
     plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
