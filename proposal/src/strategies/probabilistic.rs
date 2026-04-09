@@ -72,16 +72,18 @@ impl ProbabilisticSampling {
         return scale as f64 * (1.0 - std::f64::consts::E.powf(k_2*flow_percentage));
     }
 
-    pub fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, ordered_flows: BTreeSet<BTreeNode>) {
+    pub fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, ordered_flows: BTreeSet<BTreeNode>, total_packets: u64) {
         /* Updating flows_to_sample map with a sampling rate bigger than the one used before */
         let mut flow_percent_used = 0.0;
+        let mut flows_to_sample: Vec<(Vec<u8>, u64)> = Vec::new();
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "flows_to_sample") {
             println!("(Sampling) Timestamp {} - Amount of entries to check the sampling {}...", chrono::Utc::now().timestamp_millis(), ordered_flows.len());
             for node in ordered_flows.iter().rev() {
                 let key = node.flow_key.clone();
-                flow_percent_used += node.percentage;
+                let percentage = (node.packet_count as f64 / total_packets as f64) * 100.0;
+                flow_percent_used += percentage;
 
-                let percent_to_sample = self.percentage_to_sample(node.percentage, SCALE) as u32;
+                let percent_to_sample = self.percentage_to_sample(percentage, SCALE) as u32;
                 let mut sampling_config = Vec::new();
                 sampling_config.extend_from_slice(&percent_to_sample.to_le_bytes());
                 sampling_config.extend_from_slice(&SCALE.to_le_bytes());
@@ -90,6 +92,7 @@ impl ProbabilisticSampling {
                     continue;
                 }
 
+                flows_to_sample.push((key.clone(), node.packet_count));
                 self.flows_to_sample.insert(key.clone());
                 if self.sampling_rate_history.contains_key(&key) {
                     if let Some(last_entry) = self.sampling_rate_history.get(&key).unwrap().last() {
@@ -106,7 +109,11 @@ impl ProbabilisticSampling {
                     break;
                 }
             }
-            println!("(Sampling) Timestamp {} - Flows being sampled after increase: {} ", chrono::Utc::now().timestamp_millis(), self.flows_to_sample.len());
+            println!("(Sampling) Timestamp {} - Flows checked {}, Flows being sampled after increase: {} ", chrono::Utc::now().timestamp_millis(), ordered_flows.len(), self.flows_to_sample.len());
+        }
+
+        for flow in flows_to_sample.iter().rev().take(10).collect::<Vec<_>>(){
+            println!("(Sampling) Timestamp {} - Flow {:?} with packet count {} is being sampled.", chrono::Utc::now().timestamp_millis(), flow.0, flow.1);
         }
     }
 

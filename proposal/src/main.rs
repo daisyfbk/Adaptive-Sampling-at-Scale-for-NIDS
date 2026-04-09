@@ -19,7 +19,6 @@ use sysinfo::System;
 mod utils {
     pub mod btree_node;
     pub mod btree_node_cm;
-    pub mod common;
     pub mod constants;
     pub mod monitoring;
 }
@@ -30,10 +29,9 @@ mod strategies {
 }
 
 use crate::strategies::probabilistic::ProbabilisticSampling;
-use crate::strategies::probabilistic_cm::{COUNTMIN_SIZE, ProbabilisticSamplingCm};
+use crate::strategies::probabilistic_cm::{COUNTMIN_ENTRY_SIZE,COUNTMIN_SIZE, ProbabilisticSamplingCm};
 use crate::utils::btree_node::BTreeNode;
 use crate::utils::btree_node_cm::BTreeNodeCM;
-use crate::utils::common::get_total_packets;
 use crate::utils::constants::*;
 use crate::utils::monitoring::{monitor_cpus, monitor_dropped_pkts_suricata};
 
@@ -130,13 +128,14 @@ impl SamplingClass {
         bpf_object: &libbpf_rs::Object,
         ordered_flows: BTreeSet<BTreeNode>,
         ordered_cm_pos: BTreeSet<BTreeNodeCM>,
+        total_packets: u64,
     ) {
         match self {
             SamplingClass::Probabilistic(s) => {
-                s.increase_sampling(bpf_object, ordered_flows);
+                s.increase_sampling(bpf_object, ordered_flows, total_packets);
             }
             SamplingClass::ProbabilisticCm(s) => {
-                s.increase_sampling(bpf_object, ordered_cm_pos);
+                s.increase_sampling(bpf_object, ordered_cm_pos, total_packets);
             }
         }
     }
@@ -149,10 +148,9 @@ impl SamplingClass {
     }
 }
 
-fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
-    let total_packets = get_total_packets(bpf_object);
-    println!("(Ordering) Timestamp {} - Total packets observed: {}. Finding top flows...", chrono::Utc::now().timestamp_millis(), total_packets);
 
+fn order_flows(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNode>, u64) {
+    let mut total_packets: u64 = 0;
     let mut ordered_flows = BTreeSet::<BTreeNode>::new();
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         println!("(Ordering) Timestamp {} - Found flow_monitor map. {} entries found.", chrono::Utc::now().timestamp_millis(), map.keys().count());
@@ -160,70 +158,57 @@ fn find_top_flows(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNode> {
             if let Ok(Some(value)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 if value.is_empty() == false && value.len() >= 12 {
                     let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
-                    let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
                     ordered_flows.insert(BTreeNode {
-                        percentage,
-                        num_packets: packet_count as u64,
+                        packet_count: packet_count as u64,
                         flow_key: key.clone(),
                     });
+                    total_packets += packet_count as u64;
                 }
             }
         }
         println!("(Ordering) Timestamp {} - Finished reading flow_monitor map and ordering flows.", chrono::Utc::now().timestamp_millis());
     }
-    ordered_flows
+    (ordered_flows, total_packets)
 }
 
-fn find_top_flows_cm(bpf_object: &libbpf_rs::Object) -> BTreeSet<BTreeNodeCM> {
-    let total_packets = get_total_packets(bpf_object);
-    println!(
-        "(Info) Timestamp {} - Total packets observed: {}. Finding top flows from Count-Min sketch...",
-        chrono::Utc::now().timestamp_millis(),
-        total_packets
-    );
 
+fn order_cms_positions(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNodeCM>, u64) {
+    let mut total_packets: [u64; 4] = [0u64; 4];
     let mut ordered_cm_pos = BTreeSet::<BTreeNodeCM>::new();
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
         let mut hash_id = 0;
         let mut hash_array_pos = 0;
 
-        let countmin_entry_size = 12;
         let key = (0u32).to_le_bytes().to_vec();
-        if let Some(countmin) = map
-            .lookup(&key, libbpf_rs::MapFlags::ANY)
-            .expect("Failed to lookup batch from countmin map")
-        {
-            let mut array_pos = 0;
-            for cm_entry in countmin.chunks(countmin_entry_size) {
-                if cm_entry.is_empty() == false && cm_entry.len() >= 12 {
-                    if array_pos > 0 && array_pos % COUNTMIN_SIZE == 0 {
+        if let Some(countmin) = map.lookup(&key, libbpf_rs::MapFlags::ANY).expect("Failed to lookup batch from countmin map"){
+            for cm_entry in countmin.chunks(COUNTMIN_ENTRY_SIZE) {
+                if cm_entry.is_empty() == false && cm_entry.len() >= COUNTMIN_ENTRY_SIZE {
+                    if hash_array_pos > 0 && hash_array_pos % COUNTMIN_SIZE == 0 {
                         hash_id += 1;
                         hash_array_pos = 0;
                     }
 
-                    let packet_count =
-                        u32::from_le_bytes([cm_entry[0], cm_entry[1], cm_entry[2], cm_entry[3]]);
+                    let packet_count = u32::from_le_bytes([cm_entry[0], cm_entry[1], cm_entry[2], cm_entry[3]]);
                     if packet_count == 0 {
                         hash_array_pos += 1;
-                        array_pos += 1;
                         continue;
                     }
 
-                    let percentage = (packet_count as f64 / total_packets as f64) * 100.0;
                     ordered_cm_pos.insert(BTreeNodeCM {
-                        percentage,
-                        num_packets: packet_count as u64,
+                        packet_count: packet_count as u64,
                         hash_id,
                         hash_array_pos,
                     });
-
+                    
+                    total_packets[hash_id as usize] += packet_count as u64;
                     hash_array_pos += 1;
-                    array_pos += 1;
                 }
             }
         }
+        println!("(Ordering) Timestamp {} - Finished reading countmin map. Total packets: {:?}.", chrono::Utc::now().timestamp_millis(), total_packets);
+        println!("(Ordering) Timestamp {} - Finished reading countmin map. Total CMS positions with count > 0: {}.", chrono::Utc::now().timestamp_millis(), ordered_cm_pos.len());
     }
-    ordered_cm_pos
+    (ordered_cm_pos, total_packets[0])
 }
 
 fn main() {
@@ -337,9 +322,11 @@ fn main() {
 
     let ordered_flows = Arc::new(Mutex::new(BTreeSet::<BTreeNode>::new()));
     let ordered_cm_pos = Arc::new(Mutex::new(BTreeSet::<BTreeNodeCM>::new()));
+    let total_packets = Arc::new(Mutex::new(0u64));
     
     let t_ordered_flows = ordered_flows.clone();
     let t_ordered_cm_pos = ordered_cm_pos.clone();
+    let t_total_packets = total_packets.clone();
 
     let ebpf_monitor_ready = Arc::new(AtomicBool::new(false));
     let t_ebpf_monitor_ready = ebpf_monitor_ready.clone();
@@ -348,13 +335,17 @@ fn main() {
         loop {
             println!("(Ordering) Timestamp {} - Spawning thread to compute top flows and adjust sampling...", chrono::Utc::now().timestamp_millis());        
             if t_sampling_type == "probabilistic_cm" {
-                let cm_pos = find_top_flows_cm(&t_bpf_object_clone);
+                let (cm_pos, packets) = order_cms_positions(&t_bpf_object_clone);
                 let mut ordered_cm_pos = t_ordered_cm_pos.lock().unwrap();
                 *ordered_cm_pos = cm_pos;
+                let mut total_packets_lock = t_total_packets.lock().unwrap();
+                *total_packets_lock = packets;
             } else {
-                let flows = find_top_flows(&t_bpf_object_clone);
+                let (flows, packets) = order_flows(&t_bpf_object_clone);
                 let mut ordered_flows = t_ordered_flows.lock().unwrap();
                 *ordered_flows = flows;
+                let mut total_packets_lock = t_total_packets.lock().unwrap();
+                *total_packets_lock = packets;
             }
             t_ebpf_monitor_ready.store(true, Ordering::SeqCst);
             thread::sleep(std::time::Duration::from_millis(ORDER_EBPF_MAP_ENTRIES_INTERVAL));
@@ -383,14 +374,14 @@ fn main() {
                         sampling_class.increase_sampling(
                             &bpf_object,
                             BTreeSet::new(),
-                            ordered_cm_pos.clone(),
+                            ordered_cm_pos.clone(), total_packets.lock().unwrap().clone(),
                         );
                     } else {
                         let ordered_flows = ordered_flows.lock().unwrap();
                         sampling_class.increase_sampling(
                             &bpf_object,
                             ordered_flows.clone(),
-                            BTreeSet::new(),
+                            BTreeSet::new(), total_packets.lock().unwrap().clone(),
                         );
                     }
                     ebpf_monitor_ready.store(false, Ordering::SeqCst);

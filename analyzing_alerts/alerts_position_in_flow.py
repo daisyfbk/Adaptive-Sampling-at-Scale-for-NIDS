@@ -22,9 +22,7 @@ def parse_files(folder_path):
             alerts_by_severity[dataset_name] = {}
             
             for pcap_folder in dataset_folder.iterdir():
-                # print(f"Processing {dataset_name} - {pcap_folder.name}")
-                # if dataset_name != "WRCCDC":
-                #     continue
+                print(f"Processing {dataset_name} - {pcap_folder.name}")
                 if pcap_folder.is_dir():
                     pcap_name = pcap_folder.name
                     alerts_in_flow_distribution[dataset_name][pcap_name] = []
@@ -56,9 +54,8 @@ def parse_files(folder_path):
                                             alerts_by_severity[dataset_name][pcap_name][severity] = []
                                         alerts_by_severity[dataset_name][pcap_name][severity].append(packet_num_in_flow)
 
-                                        if dataset_name == "WRCCDC" and severity == 1 and packet_num_in_flow > 1000:
-                                            print(f"Alert: {alert_data.get('signature', '')}, Severity: {severity}, Position in Flow: {packet_num_in_flow}")
-                                            input()
+                                        if packet_num_in_flow > 200:
+                                            print(f"  Alert: {alert_data.get('signature', '')}, Severity: {severity}, Position in Flow: {packet_num_in_flow}")
     
     return alerts_in_flow_distribution, alerts_by_severity
 
@@ -110,11 +107,7 @@ def plot_severity_distribution(alerts_by_severity, output_folder):
     
     for severity_level, severity_name in severity_map.items():
         fig, ax = plt.subplots()
-        for dataset_name, pcap_dict in alerts_by_severity.items():
-            if dataset_name == "WRCCDC":
-                print(pcap_dict)
-                input()
-
+        for dataset_name, pcap_dict in alerts_by_severity.items():         
             all_counts = []
             for severity_dict in pcap_dict.values():
                 if severity_level in severity_dict:

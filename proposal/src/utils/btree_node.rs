@@ -1,15 +1,13 @@
 #[derive(Debug, Clone)]
 pub struct BTreeNode {
-    pub percentage: f64,
-    pub num_packets: u64,
+    pub packet_count: u64,
     pub flow_key: Vec<u8>,
 }
 
 impl PartialEq for BTreeNode {
     fn eq(&self, other: &Self) -> bool {
-        self.percentage.to_bits() == other.percentage.to_bits() &&
-        self.flow_key == other.flow_key && 
-        self.num_packets == other.num_packets
+        self.packet_count == other.packet_count &&
+        self.flow_key == other.flow_key
     }
 }
 
@@ -23,7 +21,7 @@ impl PartialOrd for BTreeNode {
 
 impl Ord for BTreeNode {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.percentage.partial_cmp(&other.percentage).unwrap_or(std::cmp::Ordering::Equal)
+        self.packet_count.cmp(&other.packet_count)
             .then_with(|| self.flow_key.cmp(&other.flow_key))
     }
 }

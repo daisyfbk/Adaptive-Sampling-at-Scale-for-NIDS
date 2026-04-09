@@ -12,9 +12,9 @@
 #define UINT_MAX 4294967295U
 
 #define N_HASHES 4
-#define COUNTMIN_SIZE 10 //32768
+#define COUNTMIN_SIZE 32768
 
-#define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
+#define FLOW_WINDOW_SIZE_NS 1000000000 /* 10 seconds in nanoseconds */
 
 typedef struct __attribute__((__packed__)) {
     __u32 packets;
@@ -50,9 +50,9 @@ static __u32 hash_flow_key(five_tuple *flow_key, __u32 hash_index) {
 
     switch (hash_index) {
         case 0:
-            return fnv1a_hash((__u8 *)flow_key, sizeof(five_tuple));
-        case 1:
             return djb2_hash((__u8 *)flow_key, sizeof(five_tuple));
+        case 1:
+            return fnv1a_hash((__u8 *)flow_key, sizeof(five_tuple));
         case 2:
             return bernstein_hash((__u8 *)flow_key, sizeof(five_tuple));
         case 3:
@@ -65,20 +65,23 @@ static __u32 hash_flow_key(five_tuple *flow_key, __u32 hash_index) {
 }
 
 
-static void countmin_add(five_tuple *key, __u64 current_time){
+static void countmin_add(five_tuple *key){
     __u32 countmin_key = 0;
     countmin_array *array = bpf_map_lookup_elem(&countmin, &countmin_key);
     if (!array) return;
-    
+
+    __u64 now = bpf_ktime_get_ns();
     __u32 i = 0;
     bpf_repeat(N_HASHES) {
         __u32 position = (hash_flow_key(key, i) % COUNTMIN_SIZE) + (i * COUNTMIN_SIZE);
         if (position >= N_HASHES*COUNTMIN_SIZE) continue;
 
-        if (current_time - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
-            array->values[position].packets = 0;
+        if (now >= array->values[position].last_seen) {
+            if (now - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
+                array->values[position].packets = 0;
+            }
+            array->values[position].last_seen = now;
         }
-        array->values[position].last_seen = current_time;
 
         __sync_fetch_and_add(&array->values[position].packets, 1);
 

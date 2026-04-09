@@ -7,16 +7,17 @@ use libbpf_rs::MapCore;
 use crate::utils::btree_node_cm::BTreeNodeCM;
 
 
+pub const N_HASHES: u32 = 4;
+pub const COUNTMIN_SIZE: u32 = 32768;
+pub const COUNTMIN_ENTRY_SIZE: usize = 12;
+
 const MIN_K: u32 = 10;
 const MAX_K: u32 = 8198;
 
 const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
-const SAMPLING_MAP_KEY_SIZE: usize = 4;
-const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale
+const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale 
 
-pub const N_HASHES: u32 = 4;
-pub const COUNTMIN_SIZE: u32 = 10;
 
 pub struct ProbabilisticSamplingCm{
     traffic_threshold_percentage: f64,
@@ -73,18 +74,18 @@ impl ProbabilisticSamplingCm {
 
     }
 
-    fn percentage_to_sample(&self, flow_percentage: f64, scale: u32) -> f64 {
+    fn percentage_to_sample(&self, cms_pos_percentage: f64, scale: u32) -> f64 {
         let k_normalized = self.k as f64 / 100.0; // Normalize k to a value between 0 and 1
         let k_2 = -1.0*k_normalized*k_normalized;
-        return scale as f64 * (1.0 - std::f64::consts::E.powf(k_2*flow_percentage));
+        return scale as f64 * (1.0 - std::f64::consts::E.powf(k_2*cms_pos_percentage));
     }
 
-    pub fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, ordered_cm_pos: BTreeSet<BTreeNodeCM>) {
+    pub fn increase_sampling(&mut self, bpf_object: &libbpf_rs::Object, ordered_cm_pos: BTreeSet<BTreeNodeCM>, total_packets: u64) {
         let mut node_percentage:  Vec<f64> = Vec::new();
         let mut sampling_percentage: Vec<f64> = Vec::new();
 
         let mut break_count = 0;
-        let mut flow_percent_used = vec![0.0; N_HASHES as usize];
+        let mut hash_array_percent_used = vec![0.0; N_HASHES as usize];
         let mut hash_ids_complete = HashSet::new();
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "cm_pos_to_sample") {
             for node in ordered_cm_pos.iter().rev() {
@@ -93,9 +94,10 @@ impl ProbabilisticSamplingCm {
                 }
 
                 let key = ((node.hash_id * COUNTMIN_SIZE + node.hash_array_pos) as u32).to_le_bytes().to_vec();
-                flow_percent_used[node.hash_id as usize] += node.percentage;
-                let percent_to_sample = self.percentage_to_sample(node.percentage, SCALE) as u32;
-
+                let percentage = node.packet_count as f64 / total_packets as f64 * 100.0;
+                hash_array_percent_used[node.hash_id as usize] += percentage;
+                
+                let percent_to_sample = self.percentage_to_sample(percentage, SCALE) as u32;
                 let mut sampling_config = Vec::new();
                 sampling_config.extend_from_slice(&percent_to_sample.to_le_bytes());
                 sampling_config.extend_from_slice(&SCALE.to_le_bytes());      
@@ -105,7 +107,7 @@ impl ProbabilisticSamplingCm {
                 }
 
                 let float_percent_to_sample = percent_to_sample as f64 / SCALE as f64 * 100.0;
-                node_percentage.push(node.percentage);
+                node_percentage.push(percentage);
                 sampling_percentage.push(float_percent_to_sample);
 
                 self.cm_pos_to_sample.insert(key.clone());
@@ -120,15 +122,17 @@ impl ProbabilisticSamplingCm {
                     self.sampling_rate_history.insert(key.clone(), vec![(self.times_k_was_increased, percent_to_sample)]);
                 }
 
-                if flow_percent_used[node.hash_id as usize] >= self.traffic_threshold_percentage {
+                if hash_array_percent_used[node.hash_id as usize] >= self.traffic_threshold_percentage {
                     break_count += 1;
                     hash_ids_complete.insert(node.hash_id);
+                    println!("(Sampling) Timestamp {} - Reached traffic threshold percentage: {}% for hash id {}.", chrono::Utc::now().timestamp_millis(), hash_array_percent_used[node.hash_id as usize], node.hash_id);
                 }
 
                 if break_count == N_HASHES {
                     break;
                 }
             }
+            println!("Hash id percentage used: {:?}", hash_array_percent_used);
             println!("(Sampling) Timestamp {} - CMS positions being sampled after increase: {} ", chrono::Utc::now().timestamp_millis(), self.cm_pos_to_sample.len());
         }
     }
@@ -160,10 +164,10 @@ impl ProbabilisticSamplingCm {
         if let Some(sampling_map) = bpf_object.maps().find(|x| x.name() == "cm_pos_to_sample") {
             for cm_pos in self.cm_pos_to_sample.iter() {
                 if self.sampling_rate_history.contains_key(cm_pos) == false {
-                    continue; // Skip if we don't have history for this flow
+                    continue; // Skip if we don't have history for this cm pos
                 }
                 
-                // Remove the latest entry for this flow if it was set in the last increase_k call
+                // Remove the latest entry for this cm pos if it was set in the last increase_k call
                 if let Some(latest_entry) = self.sampling_rate_history.get(cm_pos).unwrap().last() {
                     if latest_entry.0 == self.times_k_was_increased + 1 {
                         let _ = self.sampling_rate_history.get_mut(cm_pos).unwrap().pop(); 
@@ -179,7 +183,7 @@ impl ProbabilisticSamplingCm {
                     sampling_config.extend_from_slice(&SCALE.to_le_bytes());
                     sampling_map.update(cm_pos, &sampling_config, libbpf_rs::MapFlags::ANY).expect("Failed to update cm_pos_to_sample map");
                 } else {
-                    self.sampling_rate_history.remove(cm_pos).expect("Failed to delete flow from cm_pos_to_sample map");
+                    self.sampling_rate_history.remove(cm_pos).expect("Failed to delete cm pos from cm_pos_to_sample map");
                 }
             }
         }

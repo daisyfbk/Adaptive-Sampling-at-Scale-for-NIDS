@@ -19,7 +19,6 @@ struct {
 
 SEC("xdp")
 int probabilistic_cm_sampling(struct xdp_md *ctx) {
-    __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,
                             .head = (void *)(unsigned long)ctx->data };
@@ -82,7 +81,7 @@ int probabilistic_cm_sampling(struct xdp_md *ctx) {
     flow_key.sport = sport;
     flow_key.dport = dport;
 
-    countmin_add(&flow_key, curr_time);
+    countmin_add(&flow_key);
 
     __u32 sampling_scale = 0;
     __u32 sampling_percentage = sampling_lookup(&flow_key, &sampling_scale);
