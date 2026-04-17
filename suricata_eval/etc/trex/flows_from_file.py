@@ -20,12 +20,11 @@ END_PORT = 65535
 
 RATE = 30
 
-
 class FlowGen(object):
     def __init__(self, file_with_flows, flow_stats="fs", interval=None):
         self.flow_stats = flow_stats
         self.interval = interval
-        self.flows, self.amt_packets, self.total_bytes = self.__load_flows_from_file(file_with_flows)
+        self.flows, self.amt_flows, self.total_bytes = self.__load_flows_from_file(file_with_flows)
 
     def __load_flows_from_file(self, distribution_file):
         flows = {}
@@ -45,13 +44,14 @@ class FlowGen(object):
                     total_bytes += num_bytes
 
         print("Unique flows loaded from file: %d, total flows: %d, total packets: %d, total bytes: %d" % (len(flows), amt_flows, amt_packets, total_bytes))
-        return flows, amt_packets, total_bytes
+        return flows, amt_flows, total_bytes
 
     def __create_range_for_streams(self, link_percentage, base_src_ip):
         streams = []
         src_ip = base_src_ip
         start_port = START_PORT
 
+        total_flows = 0
         for flow_config in self.flows:
             packets_to_send, bytes_to_send = flow_config
             num_flows = self.flows[flow_config]
@@ -70,6 +70,8 @@ class FlowGen(object):
                         "bytes_per_packet": bytes_per_packet
                     })
 
+                    total_flows += (start_port + flows_for_this_stream - 1 - start_port + 1)
+
                     num_flows -= flows_for_this_stream
                     src_ip = str(ipaddress.ip_address(src_ip) + i)
                     start_port = START_PORT
@@ -85,13 +87,16 @@ class FlowGen(object):
                     "bytes_per_packet": bytes_per_packet
                 })
 
+                total_flows += (end_port - start_port + 1)
+
                 new_start = end_port + 1
                 if new_start >= END_PORT:
                     src_ip = str(ipaddress.ip_address(src_ip) + 1)
                     start_port = START_PORT + (new_start - END_PORT)
                 else:
                     start_port = new_start
-        
+
+        print("Total flows generated: %d" % total_flows)
         print("Total percentage across all streams: %f" % sum([s['rate'] for s in streams]))
         return streams
 
@@ -158,6 +163,46 @@ class FlowGen(object):
                 packet=STLPktBuilder(pkt=pkt, vm=vm_var),
                 mode=STLTXCont(percentage=range_["rate"]),
                 isg=delay * 1_000_000
+            )
+            streams.append(stream)
+
+        return streams
+
+
+    def __create_range_for_flows(self, num_flows, base_src_ip):
+        flow_list = []
+        src_ip = base_src_ip
+        remaining_flows = num_flows - 1
+        total_flows = 0
+        for i in range(0, math.ceil(remaining_flows/(END_PORT - START_PORT))):
+            src_ip = str(ipaddress.ip_address(base_src_ip) + i)
+            flow_list.append({'ip_src': src_ip, 
+                                    'min_port': START_PORT, 
+                                    'max_port': min(START_PORT + remaining_flows, END_PORT)})
+            remaining_flows -= (END_PORT - START_PORT)
+            remaining_flows -= 1
+
+            total_flows += (flow_list[-1]['max_port'] - flow_list[-1]['min_port'] + 1)
+
+        print("Total flows generated: %d" % total_flows)
+        return flow_list
+
+    def get_n_streams_with_equal_link(self, n, link_percentage):
+        streams = []
+        flow_ranges = self.__create_range_for_flows(n, BASE_SRC_IP)
+        percentage_per_stream = link_percentage / len(flow_ranges)
+
+        for range_ in flow_ranges:
+            vm_var = STLVM()
+            vm_var.tuple_var(ip_min=range_['ip_src'], ip_max=range_['ip_src'], port_min=range_['min_port'], port_max=range_['max_port'], name='tuple')
+            vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
+            vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
+            vm_var.fix_chksum()
+
+            pkt = self.__create_pkt("tcp", 1500)
+            stream = STLStream(
+                packet=STLPktBuilder(pkt=pkt, vm=vm_var),
+                mode=STLTXCont(percentage=percentage_per_stream)
             )
             streams.append(stream)
 
@@ -254,10 +299,44 @@ def run_complex(args):
         c.disconnect()
 
 
+def run_equal_sized_flows(args):
+    c = STLClient()
+    try:
+        print("=== Starting TRex Client (Equal Sized Mode) ===")
+
+        flows_gen = FlowGen(args.flows_file)
+        flows = flows_gen.get_n_streams_with_equal_link(flows_gen.amt_flows, RATE)
+        c.connect()
+        c.reset(ports=[args.port])
+        c.add_streams(flows, ports=[args.port])
+        c.clear_stats()
+
+        start = time.time()
+        c.start(ports=[args.port], duration=args.duration)
+        c.wait_on_traffic(ports=[args.port])
+        print(f"Traffic generation completed in {time.time() - start} seconds")
+        print("=== Finished TRex Client ===")
+
+        stats = c.get_stats()
+        if args.log_file:
+            with open(args.log_file, 'w') as f:
+                json.dump(stats, f, indent=2)
+        else:
+            print(json.dumps(stats['total'], indent=2))
+    except STLError as e:
+        print(e)
+    finally:
+        c.disconnect()
+
+    if c.get_warnings():
+        print("\n\n*** test had warnings ****\n\n")
+        for w in c.get_warnings():
+            print(w)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='TRex STL Client')
 
-    parser.add_argument('-m', '--mode', type=str, choices=['normal', 'complex'], default='normal',
+    parser.add_argument('-m', '--mode', type=str, choices=['normal', 'complex', 'equal'], default='normal',
                         help='Traffic generation mode: "normal" for continuous traffic, "complex" for ramp-up + burst scenario')
     parser.add_argument('-p', '--port', type=int, default=0, help='Port to send traffic')
     parser.add_argument('-d', '--duration', type=int, default=10, help='Duration of the test in seconds (normal mode only)')
@@ -272,3 +351,6 @@ if __name__ == "__main__":
     elif args.mode == 'complex':
         print(f"Starting complex ramp scenario on port {args.port} from flows in {args.flows_file}")
         run_complex(args)
+    elif args.mode == 'equal':
+        print(f"Starting equal sized flows scenario on port {args.port} for {args.duration} seconds from flows in {args.flows_file}")
+        run_equal_sized_flows(args)

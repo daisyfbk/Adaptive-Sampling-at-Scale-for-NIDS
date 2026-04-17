@@ -56,6 +56,7 @@ def parse_files(folder_path):
 
                                         if packet_num_in_flow > 200:
                                             print(f"  Alert: {alert_data.get('signature', '')}, Severity: {severity}, Position in Flow: {packet_num_in_flow}")
+                                            print(f"    Src IP: {alert.get('src_ip', '')}, Dst IP: {alert.get('dest_ip', '')}, Src Port: {alert.get('src_port', '')}, Dst Port: {alert.get('dest_port', '')}, Protocol: {alert.get('proto', '')}")
     
     return alerts_in_flow_distribution, alerts_by_severity
 

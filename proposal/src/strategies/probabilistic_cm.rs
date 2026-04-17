@@ -7,8 +7,8 @@ use libbpf_rs::MapCore;
 use crate::utils::btree_node_cm::BTreeNodeCM;
 
 
-pub const N_HASHES: u32 = 4;
-pub const COUNTMIN_SIZE: u32 = 32768;
+pub const N_HASHES: u32 = 5;
+pub const COUNTMIN_SIZE: u32 = 85196;
 pub const COUNTMIN_ENTRY_SIZE: usize = 12;
 
 const MIN_K: u32 = 10;
@@ -21,22 +21,24 @@ const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes 
 
 pub struct ProbabilisticSamplingCm{
     traffic_threshold_percentage: f64,
-    pub k: u32,
     times_k_was_increased: u8,
     hard_start: bool,
-    pub cm_pos_to_sample: HashSet<Vec<u8>>,
     sampling_rate_history: HashMap<Vec<u8>, Vec<(u8, u32)>>,
+
+    pub k: u32,
+    pub cm_pos_to_sample: HashSet<Vec<u8>>,
 }
 
 impl ProbabilisticSamplingCm {
     pub fn new(traffic_threshold: f64) -> Self {
         ProbabilisticSamplingCm {
             traffic_threshold_percentage: traffic_threshold,
-            k: MIN_K,
             times_k_was_increased: 0,
             hard_start: false,
-            cm_pos_to_sample: HashSet::new(),
             sampling_rate_history: HashMap::new(),
+
+            k: MIN_K,
+            cm_pos_to_sample: HashSet::new(),
         }        
     }
 
@@ -60,18 +62,11 @@ impl ProbabilisticSamplingCm {
             return;
         }
 
-        if self.hard_start && hard_stop {
-            self.hard_start = false;
-            self.k = MAX_K;
-            self.times_k_was_increased = (MAX_K as f64 / 2.0).log2() as u8; // Reset k to the value it would have if we had increased it from MIN_K to MAX_K
-        }else{
-            if self.k > MIN_K {
-                self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
-                self.times_k_was_increased -= 1;
-            }
+        if self.k > MIN_K {
+            self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
+            self.times_k_was_increased -= 1;
         }
         println!("(Sampling) Timestamp {} - Decreasing sampling. New k value: {} {}", chrono::Utc::now().timestamp_millis(), self.k, self.times_k_was_increased);
-
     }
 
     fn percentage_to_sample(&self, cms_pos_percentage: f64, scale: u32) -> f64 {

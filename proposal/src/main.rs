@@ -29,7 +29,7 @@ mod strategies {
 }
 
 use crate::strategies::probabilistic::ProbabilisticSampling;
-use crate::strategies::probabilistic_cm::{COUNTMIN_ENTRY_SIZE,COUNTMIN_SIZE, ProbabilisticSamplingCm};
+use crate::strategies::probabilistic_cm::{N_HASHES,COUNTMIN_ENTRY_SIZE,COUNTMIN_SIZE, ProbabilisticSamplingCm};
 use crate::utils::btree_node::BTreeNode;
 use crate::utils::btree_node_cm::BTreeNodeCM;
 use crate::utils::constants::*;
@@ -173,7 +173,7 @@ fn order_flows(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNode>, u64) {
 
 
 fn order_cms_positions(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNodeCM>, u64) {
-    let mut total_packets: [u64; 4] = [0u64; 4];
+    let mut total_packets: [u64; N_HASHES as usize] = [0u64; N_HASHES as usize];
     let mut ordered_cm_pos = BTreeSet::<BTreeNodeCM>::new();
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "countmin") {
         let mut hash_id = 0;
@@ -205,7 +205,7 @@ fn order_cms_positions(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNodeCM>
                 }
             }
         }
-        println!("(Ordering) Timestamp {} - Finished reading countmin map. Total packets: {:?}.", chrono::Utc::now().timestamp_millis(), total_packets);
+        println!("(Ordering) Timestamp {} - Finished reading countmin map. Packets per CMS: {:?}.", chrono::Utc::now().timestamp_millis(), total_packets);
         println!("(Ordering) Timestamp {} - Finished reading countmin map. Total CMS positions with count > 0: {}.", chrono::Utc::now().timestamp_millis(), ordered_cm_pos.len());
     }
     (ordered_cm_pos, total_packets[0])

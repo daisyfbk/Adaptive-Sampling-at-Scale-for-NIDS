@@ -40,7 +40,7 @@ class FlowGen(object):
             remaining_flows -= 1
         return flow_list
     
-    def __create_flow(self, stl_flow, vm, protocol, elephant=True, percentage=1, isg=0):
+    def __create_flow(self, stl_flow, vm, protocol, percentage=1, isg=0):
         base_pkt_len = len(Ether()/IP()/TCP()) if protocol == "tcp" else len(Ether()/IP()/UDP())
             
         payload_data_len = max(0, PKT_SIZE - base_pkt_len - 4)

@@ -2,7 +2,7 @@
 
 if [ "$#" -ne 3 ]; then
     echo "Usage: $0 <mode> <flows_file> <output_folder>"
-    echo "  mode: no_background | complex | normal"
+    echo "  mode: no_background | complex | normal | equal"
     echo "  flows_file: path to the flows file"
     echo "  output_folder: path to the output folder"
     exit 1
@@ -12,7 +12,7 @@ mode=$1
 flows_file=$2
 output_folder=$3
 
-if [[ "$mode" != "no_background" && "$mode" != "complex" && "$mode" != "normal" ]]; then
+if [[ "$mode" != "no_background" && "$mode" != "complex" && "$mode" != "normal" && "$mode" != "equal" ]]; then
     echo "Invalid mode: $mode. Must be one of: no_background, complex, normal"
     exit 1
 fi
@@ -28,7 +28,7 @@ suricata_namespace="dpu2"
 suricata_interface="ens3f0np0"
 
 trex_folder="/opt/trex/v3.08/"
-pcaps_folder="/home/hbeckerbrum/NIDS_project/pcaps/"
+pcaps_folder="/home/hbeckerbrum/NIDS_project/new_pcaps/"
 ebpf_sampling_folder="/home/hbeckerbrum/NIDS_project/sampling/"
 proposal_folder="/home/hbeckerbrum/NIDS_project/proposal/"
 
@@ -61,8 +61,8 @@ time_to_run=60
 stategies=("no_sampling" "proposal" "flow_sample" "packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
-flow_sample_configs=("100 1" "50 2.5" "25 5")
-packet_sample_configs=("1000 0.01" "500 0.01" "100 0.01")
+flow_sample_configs=("100 1" "50 2.5")
+packet_sample_configs=("1000 0.01" "500 0.01")
 
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
@@ -75,9 +75,9 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # if [[ $sampling_mode != "no_sampling" ]]; then
-        #     continue
-        # fi
+        if [[ $sampling_mode != "proposal" ]]; then
+            continue
+        fi
 
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
@@ -108,7 +108,7 @@ for threads in "${suricata_threads[@]}"; do
             for i in $(seq 1 $loops); do
                 output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
                 if [[ $mode == "no_background" ]]; then
-                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/"loop_$i/"
+                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
                 fi
 
                 output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
@@ -136,6 +136,8 @@ for threads in "${suricata_threads[@]}"; do
                     sampling_pid=$!
                 fi
                 
+                # sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/kernel_trace.log 2>&1 &
+
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
@@ -149,7 +151,7 @@ for threads in "${suricata_threads[@]}"; do
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 echo "Sending Traffic with TCPReplay..."
                 bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 $output_folder_final &
-                
+                tcpreplay_pid=$!
                 # --- Mode-specific traffic generation and monitoring ---
                 if [[ "$mode" == "no_background" ]]; then
                     sleep 5
@@ -164,6 +166,7 @@ for threads in "${suricata_threads[@]}"; do
                     python3 ../etc/trex/flows_from_file.py -m $mode -d $time_to_run -f $flows_file -l "$output_folder_final"/trex.log
                 fi
 
+                wait $tcpreplay_pid 
                 # --- Cleanup ---
                 echo "Finished sending traffic"
                 if [[ -f /usr/local/var/run/suricata.pid ]]; then
@@ -172,8 +175,7 @@ for threads in "${suricata_threads[@]}"; do
                     sudo rm /usr/local/var/run/suricata.pid
                 fi
 
-                # Kill TRex if it was started (complex and normal modes)
-                if [[ "$mode" == "complex" || "$mode" == "normal" ]]; then
+                if [[ "$mode" != "no_background" ]]; then
                     sudo kill -INT $trex_pid
                     sudo rm -rf /dev/hugepages/*
                     sudo rm -rf /mnt/huge/*
@@ -184,11 +186,14 @@ for threads in "${suricata_threads[@]}"; do
                     sudo kill -INT $sampling_pid
                 fi
 
+                # sudo pkill -f "cat /sys/kernel/debug/tracing/trace_pipe"
+
                 echo "Waiting for monitor to finish..."
                 wait $monitor_pid
 
                 sleep 5
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                exit
             done
         done    
     done

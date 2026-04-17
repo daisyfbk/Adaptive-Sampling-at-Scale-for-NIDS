@@ -13,22 +13,25 @@ const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 an
 
 pub struct ProbabilisticSampling{
     traffic_threshold_percentage: f64,
-    pub k: u32,
     times_k_was_increased: u8,
     hard_start: bool,
-    pub flows_to_sample: HashSet<Vec<u8>>,
     sampling_rate_history: HashMap<Vec<u8>, Vec<(u8, u32)>>,
+
+    pub k: u32,
+    pub flows_to_sample: HashSet<Vec<u8>>,
+
 }
 
 impl ProbabilisticSampling {
     pub fn new(traffic_threshold: f64) -> Self {
         ProbabilisticSampling {
             traffic_threshold_percentage: traffic_threshold,
-            k: MIN_K,
             times_k_was_increased: 0,
             hard_start: false,
-            flows_to_sample: HashSet::new(),
             sampling_rate_history: HashMap::new(),
+
+            k: MIN_K,
+            flows_to_sample: HashSet::new(),
         }
     }
 
@@ -51,16 +54,10 @@ impl ProbabilisticSampling {
         if self.hard_start && !hard_stop {
             return;
         }
-
-        if self.hard_start && hard_stop {
-            self.hard_start = false;
-            self.k = MAX_K;
-            self.times_k_was_increased = (MAX_K as f64 / 2.0).log2() as u8; // Reset k to the value it would have if we had increased it from MIN_K to MAX_K
-        }else{
-            if self.k > MIN_K {
-                self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
-                self.times_k_was_increased -= 1;
-            }
+       
+        if self.k > MIN_K {
+            self.k = self.k - 2u32.pow(self.times_k_was_increased as u32);
+            self.times_k_was_increased -= 1;
         }
         println!("(Sampling) Timestamp {} - Decreasing sampling. New k value: {} {}", chrono::Utc::now().timestamp_millis(), self.k, self.times_k_was_increased);
 

@@ -9,9 +9,9 @@
 #include "parser.h"
 
 #define DEFAULT_PACKETS_TO_SAMPLE 100
-#define DEFAULT_WINDOW_SIZE_NS 1000000000 /* 1 second in nanoseconds */
+#define DEFAULT_WINDOW_SIZE_NS 10000000000 /* 10 second in nanoseconds */
 
-#define FLOW_ENTRIES 131072
+#define FLOW_ENTRIES 32768 
 
 
 struct {
@@ -49,7 +49,7 @@ typedef struct __attribute__((__packed__)) {
 }flow_info;
 
 struct {
-    __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
+    __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
     __uint(max_entries, FLOW_ENTRIES);
@@ -132,22 +132,26 @@ int sample(struct xdp_md *ctx) {
         }
 
         flow_info new_flow = {.packets_to_sample = sampler->packets_to_sample, .window_size_ns = sampler->window_size_ns, .packets = 0, .last_seen = curr_time};
-        bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);  
+        __u32 return_value = bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);  
         flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     }
 
-    if (flow && curr_time - flow->last_seen >= flow->window_size_ns) {
-        flow->packets = 0;
+    if (flow){
+        if (curr_time - flow->last_seen >= flow->window_size_ns) {
+            flow->packets = 0;
+        }
+
+        if (flow->packets < flow->packets_to_sample) {
+            flow->packets++;
+            flow->last_seen = curr_time;
+            bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+            return XDP_PASS;
+        }
+
+        return XDP_DROP;
     }
 
-    if (flow && flow->packets < flow->packets_to_sample) {
-        flow->packets++;
-        flow->last_seen = curr_time;
-        bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
-        return XDP_PASS;
-    }
-
-    return XDP_DROP;
+    return XDP_PASS; // Flow not monitored, pass it
 }
 
 char _license[] SEC("license") = "GPL";

@@ -1362,7 +1362,7 @@ defrag:
 #  "reject" or "ignore" (which is the default).
 
 flow:
-  memcap: 128 MiB
+  memcap: 512 MiB
   #memcap-policy: ignore
   hash-size: 65536
   prealloc: 10000
@@ -1407,7 +1407,6 @@ livedev:
 # icmp.
 
 flow-timeouts:
-
   default:
     new: 30
     established: 300
@@ -1516,7 +1515,7 @@ flow-timeouts:
 #                               # defaults to 8, if no configuration was provided. 0 means no limit.
 
 stream:
-  memcap: 64 MiB
+  memcap: 128 MiB
   #memcap-policy: ignore
   checksum-validation: yes      # reject incorrect csums
   #midstream: false

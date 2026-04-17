@@ -1,7 +1,8 @@
 .old/
 datasets/
 results/
-pcaps/
+*pcaps/
+
 graphs/
 rulesets_filter/
 rulesets/

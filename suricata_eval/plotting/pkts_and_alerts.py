@@ -472,6 +472,8 @@ def plot_cpu_usage(parsed_results, output_folder):
             
             ax.plot(avg_cpu_usage_per_second, label=strategies_names[idx], 
                     color=color, marker=marker, markevery=max(1, len(avg_cpu_usage_per_second)//10))
+
+        ax.set_ylim(0, 105)
         ax.set_xlabel('Time (s)')
         ax.set_ylabel('Avg. CPU Usage (%)')
         ax.set_title(f'CPU Usage Timeline - Cores: {cores}')

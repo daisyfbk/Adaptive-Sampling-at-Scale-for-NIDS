@@ -8,8 +8,8 @@
 
 #include "../parser.h"
 
-#define FLOW_WINDOW_SIZE_NS 1000000000 /* 1 seconds in nanoseconds */
-#define FLOW_ENTRIES 131072
+#define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
+#define FLOW_ENTRIES 32768
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -32,7 +32,7 @@ typedef struct __attribute__((__packed__)) {
 } flow_info;
 
 struct {
-    __uint(type, BPF_MAP_TYPE_HASH); /* Could be another type with a different eviction logic */
+    __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, flow_info);
     __uint(max_entries, FLOW_ENTRIES); 
