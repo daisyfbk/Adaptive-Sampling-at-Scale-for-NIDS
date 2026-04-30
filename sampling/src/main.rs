@@ -141,8 +141,8 @@ fn main() {
         for key in map.keys() {
             if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 let value = value.unwrap();
-                if value.is_empty() == false && value.len() >= 24 {
-                    let packets = u32::from_le_bytes([value[12], value[13], value[14], value[15]]);
+                if value.is_empty() == false && value.len() >= 12 {
+                    let packets = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
                     entries.push((key, packets));
                 }
             }

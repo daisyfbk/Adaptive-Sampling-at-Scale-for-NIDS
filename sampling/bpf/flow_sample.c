@@ -11,8 +11,7 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 10000000000 /* 10 second in nanoseconds */
 
-#define FLOW_ENTRIES 32768 
-
+#define FLOW_ENTRIES 54612
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -42,8 +41,6 @@ typedef struct __attribute__((__packed__)){
 }five_tuple;
 
 typedef struct __attribute__((__packed__)) {
-    __u32 packets_to_sample;
-    __u64 window_size_ns;
     __u32 packets;
     __u64 last_seen;
 }flow_info;
@@ -123,6 +120,13 @@ int sample(struct xdp_md *ctx) {
 
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     if (!flow) {       
+        flow_info new_flow = {.packets = 0, .last_seen = curr_time};
+
+        __u32 return_value = bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);  
+        flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
+    }
+
+    if (flow){
         __u32 key = 0;
         sampler_data *sampler = bpf_map_lookup_elem(&sampler_map, &key);
         if (!sampler) {
@@ -131,17 +135,11 @@ int sample(struct xdp_md *ctx) {
             sampler = &default_sampler;
         }
 
-        flow_info new_flow = {.packets_to_sample = sampler->packets_to_sample, .window_size_ns = sampler->window_size_ns, .packets = 0, .last_seen = curr_time};
-        __u32 return_value = bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);  
-        flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
-    }
-
-    if (flow){
-        if (curr_time - flow->last_seen >= flow->window_size_ns) {
+        if (curr_time - flow->last_seen >= sampler->window_size_ns) {
             flow->packets = 0;
         }
 
-        if (flow->packets < flow->packets_to_sample) {
+        if (flow->packets < sampler->packets_to_sample) {
             flow->packets++;
             flow->last_seen = curr_time;
             bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);

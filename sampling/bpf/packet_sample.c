@@ -22,12 +22,12 @@ typedef struct __attribute__((__packed__)){
     __u64 window_size_ns;
     __u32 packets;
     __u64 last_window;
-}sampler;
+}queue_info;
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
-    __type(value, sampler);
+    __type(value, queue_info);
     __uint(max_entries, 64);
 }queue_monitor SEC(".maps");
 
@@ -45,9 +45,9 @@ int sample(struct xdp_md *ctx) {
     __u32 if_index = ctx->ingress_ifindex;
     __u32 queue_id = ctx->rx_queue_index;
 
-    sampler *s = bpf_map_lookup_elem(&queue_monitor, &queue_id);
+    queue_info *s = bpf_map_lookup_elem(&queue_monitor, &queue_id);
     if (!s) {
-        sampler new_s = { .packets_to_sample = DEFAULT_PACKETS_TO_SAMPLE, .window_size_ns = DEFAULT_WINDOW_SIZE_NS, .packets = 0, .last_window = curr_time };
+        queue_info new_s = { .packets_to_sample = DEFAULT_PACKETS_TO_SAMPLE, .window_size_ns = DEFAULT_WINDOW_SIZE_NS, .packets = 0, .last_window = curr_time };
         s = &new_s;
         bpf_map_update_elem(&queue_monitor, &queue_id, &new_s, BPF_ANY);
     }

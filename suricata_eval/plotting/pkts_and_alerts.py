@@ -85,7 +85,7 @@ def parse_eve_json(path, name="eve.json"):
 
     return flows, unique_alerts, unique_signatures
 
-def parse_rx_log(path, name="rx_throughput.log"):
+def parse_rx_log(path, name="throughput.log"):
     rx_log_path = os.path.join(path, name)
     packets_rx = 0
     if os.path.exists(rx_log_path):

@@ -3,7 +3,7 @@
 if [ "$#" -ne 3 ]; then
     echo "Usage: $0 <mode> <flows_file> <output_folder>"
     echo "  mode: no_background | complex | normal | equal"
-    echo "  flows_file: path to the flows file"
+    echo "  flows_file: name of the file containing the flows to be replayed"
     echo "  output_folder: path to the output folder"
     exit 1
 fi
@@ -20,30 +20,28 @@ fi
 source_folder="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 
 ### "Outside" side settings where no suricata runs
-tx_interface="ens1f0np0"
-tx_pci_address="0000:01:00.0"
+tx_host="rising"
+tx_ip="10.231.0.101"
+tx_interface="ens16f1np1"
+
+tcpreplay_cores="1-4"
+trex_cores="2-7"
+
+trex_folder="/opt/trex/v3.08/"
+pcaps_folder="~/trex_code/new_pcaps/"
 
 ### "Suricata" side settings where suricata runs
 suricata_namespace="dpu2"
-suricata_interface="ens3f0np0"
+suricata_interface="ens1f0np0"
 
-trex_folder="/opt/trex/v3.08/"
-pcaps_folder="/home/hbeckerbrum/NIDS_project/new_pcaps/"
 ebpf_sampling_folder="/home/hbeckerbrum/NIDS_project/sampling/"
 proposal_folder="/home/hbeckerbrum/NIDS_project/proposal/"
 
 config=$source_folder/../etc/config/suricata_af_packet.yaml
 ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
-# Cores setup
-tcpreplay_cores="1-4"
-trex_cores="1-8"
-if [[ "$mode" == "normal" ]]; then
-    trex_cores="0-8"
-fi
-
-rx_nic_cores="9-47"
-rx_nic_cores_num=39
+rx_nic_cores="0-47"
+rx_nic_cores_num=48
 
 xdp_core="9-10"
 
@@ -56,7 +54,6 @@ bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 loops=1
 time_to_monitor=80
 time_to_run=60
-
 
 stategies=("no_sampling" "proposal" "flow_sample" "packet_sample") # Keep this order
 
@@ -75,9 +72,9 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        if [[ $sampling_mode != "proposal" ]]; then
-            continue
-        fi
+        # if [[ $sampling_mode != "proposal" ]]; then
+        #     continue
+        # fi
 
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
@@ -144,29 +141,27 @@ for threads in "${suricata_threads[@]}"; do
                 
                 echo "Starting mpstat and RX/TX monitoring..."
                 mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
-                bash monitoring/monitor_interfaces.sh $suricata_interface $tx_interface $time_to_monitor "$output_folder_final" &
+                bash monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
                 monitor_pid=$!
                 sleep 5
 
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 echo "Sending Traffic with TCPReplay..."
-                bash $source_folder/utils/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 $output_folder_final &
+                ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
+                ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
                 tcpreplay_pid=$!
                 # --- Mode-specific traffic generation and monitoring ---
                 if [[ "$mode" == "no_background" ]]; then
                     sleep 5
                 else
-                    cd $trex_folder
-                    sudo ./t-rex-64 -i > "$output_folder_final"/trex_server.log 2>&1 &
-                    trex_pid=$!
+                    ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                     sleep 5
-
-                    cd $source_folder
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    python3 ../etc/trex/flows_from_file.py -m $mode -d $time_to_run -f $flows_file -l "$output_folder_final"/trex.log
+                    ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/flows_from_file.py -m $mode -d $time_to_run -f $flows_file -l ~/trex_code/out/trex.log"
                 fi
 
                 wait $tcpreplay_pid 
+                scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
                 # --- Cleanup ---
                 echo "Finished sending traffic"
                 if [[ -f /usr/local/var/run/suricata.pid ]]; then
@@ -176,9 +171,9 @@ for threads in "${suricata_threads[@]}"; do
                 fi
 
                 if [[ "$mode" != "no_background" ]]; then
-                    sudo kill -INT $trex_pid
-                    sudo rm -rf /dev/hugepages/*
-                    sudo rm -rf /mnt/huge/*
+                    ssh $tx_host@$tx_ip "sudo rm -rf /dev/hugepages/*"
+                    ssh $tx_host@$tx_ip "sudo rm -rf /mnt/huge/*"
+                    ssh $tx_host@$tx_ip "sudo pkill -f t-rex-64"
                 fi
 
                 if [[ -v sampling_pid ]]; then
@@ -193,7 +188,6 @@ for threads in "${suricata_threads[@]}"; do
 
                 sleep 5
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                exit
             done
         done    
     done
