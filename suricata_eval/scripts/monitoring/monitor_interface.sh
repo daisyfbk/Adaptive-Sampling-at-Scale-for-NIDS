@@ -8,10 +8,14 @@ usage() {
     exit 1
 }
 
-read_stat() {
+read_stats() {
     local iface="$1"
-    local key="$2"
-    sudo ethtool -S "$iface" | grep -m1 -F " $key:" | awk '{print $2}'
+    local bytes_key="$2"
+    local packets_key="$3"
+    local ethtool_output
+    ethtool_output=$(sudo ethtool -S "$iface")
+    bytes_val=$(echo "$ethtool_output" | grep -F " ${bytes_key}:" | grep -o '[0-9]\+')
+    packets_val=$(echo "$ethtool_output" | grep -F " ${packets_key}:" | grep -o '[0-9]\+')
 }
 
 if [[ $# -ne 4 ]]; then
@@ -37,20 +41,26 @@ out_file="$output_folder/throughput.log"
 echo "$interface" >> "$out_file"
 echo "bytes, packets processed" >> "$out_file"
 
-bytes_initial=$(read_stat "$interface" "${rx_or_tx}_bytes")
-packets_initial=$(read_stat "$interface" "${rx_or_tx}_packets")
+read_stats "$interface" "${rx_or_tx}_bytes" "${rx_or_tx}_packets"
+bytes_initial=$bytes_val
+packets_initial=$packets_val
 
 bytes_processed=0
 packets_processed=0
 
 reports_with_data=0
 
-sleep "$time_interval"
-end=$((SECONDS + time_to_run - 1))
+sleep $time_interval
+end=$((SECONDS + time_to_run))
 
+echoes_sent=0
 while [[ $SECONDS -lt $end ]]; do
-    bytes_current=$(read_stat "$interface" "${rx_or_tx}_bytes")
-    packets_current=$(read_stat "$interface" "${rx_or_tx}_packets")
+    sleep $time_interval &
+    sleep_pid=$!
+
+    read_stats "$interface" "${rx_or_tx}_bytes" "${rx_or_tx}_packets"
+    bytes_current=$bytes_val
+    packets_current=$packets_val
 
     bytes_interval=$((bytes_current - bytes_initial))
     packets_interval=$((packets_current - packets_initial))
@@ -71,7 +81,7 @@ while [[ $SECONDS -lt $end ]]; do
     bytes_initial=$bytes_current
     packets_initial=$packets_current
 
-    sleep "$time_interval"
+    wait $sleep_pid
 done
 
 echo "$bytes_processed bytes processed" >> "$out_file"

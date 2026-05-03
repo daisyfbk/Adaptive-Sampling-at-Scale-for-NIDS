@@ -40,8 +40,8 @@ proposal_folder="/home/hbeckerbrum/NIDS_project/proposal/"
 config=$source_folder/../etc/config/suricata_af_packet.yaml
 ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 
-rx_nic_cores="0-47"
-rx_nic_cores_num=48
+rx_nic_cores="9-47"
+rx_nic_cores_num=39
 
 xdp_core="9-10"
 
@@ -72,10 +72,6 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
-        # if [[ $sampling_mode != "proposal" ]]; then
-        #     continue
-        # fi
-
         # Determine which configurations to use based on sampling mode
         if [[ $sampling_mode == *"flow_sample"* ]]; then
             sampling_configs=("${flow_sample_configs[@]}")
@@ -84,7 +80,7 @@ for threads in "${suricata_threads[@]}"; do
             sampling_configs=("${packet_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
         elif [[ $sampling_mode == *"proposal"* ]]; then
-            sampling_configs=("probabilistic" "probabilistic_cm")
+            sampling_configs=("probabilistic_cm") # "probabilistic" 
         else
             sampling_configs=("dummy") # For no_sampling, use a single dummy config
             unset sampling_config_file
@@ -133,8 +129,6 @@ for threads in "${suricata_threads[@]}"; do
                     sampling_pid=$!
                 fi
                 
-                # sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/kernel_trace.log 2>&1 &
-
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
@@ -151,9 +145,7 @@ for threads in "${suricata_threads[@]}"; do
                 ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
                 tcpreplay_pid=$!
                 # --- Mode-specific traffic generation and monitoring ---
-                if [[ "$mode" == "no_background" ]]; then
-                    sleep 5
-                else
+                if [[ "$mode" != "no_background" ]]; then
                     ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
@@ -180,8 +172,6 @@ for threads in "${suricata_threads[@]}"; do
                     echo "Stopping sampling process..."
                     sudo kill -INT $sampling_pid
                 fi
-
-                # sudo pkill -f "cat /sys/kernel/debug/tracing/trace_pipe"
 
                 echo "Waiting for monitor to finish..."
                 wait $monitor_pid
