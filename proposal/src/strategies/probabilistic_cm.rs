@@ -129,6 +129,10 @@ impl ProbabilisticSamplingCm {
             }
             println!("Hash id percentage used: {:?}", hash_array_percent_used);
             println!("(Sampling) Timestamp {} - CMS positions being sampled after increase: {} ", chrono::Utc::now().timestamp_millis(), self.cm_pos_to_sample.len());
+            println!("(Sampling) Timestamp {} - Last 5 possitions to sample percentages", chrono::Utc::now().timestamp_millis());
+            for i in 0..self.cm_pos_to_sample.len().min(5) {
+                println!("(Sampling) Timestamp {} - Node percentage: {}%, Sampling percentage: {}%", chrono::Utc::now().timestamp_millis(), node_percentage[node_percentage.len() - 1 - i], sampling_percentage[sampling_percentage.len() - 1 - i]);
+            }
         }
     }
 

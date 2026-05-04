@@ -37,6 +37,7 @@ class FlowGen(object):
                 line = line.strip()
                 if line:
                     num_packets, num_bytes = map(int, line.split(','))
+                    
                     key = (num_packets, num_bytes)
                     flows[key] = flows.get(key, 0) + 1
                     amt_flows += 1
@@ -52,10 +53,14 @@ class FlowGen(object):
         start_port = START_PORT
 
         total_flows = 0
+        avg_bytes_per_pkt = []
+
+        rates = []
         for flow_config in self.flows:
             packets_to_send, bytes_to_send = flow_config
             num_flows = self.flows[flow_config]
-            bytes_per_packet = int(bytes_to_send / packets_to_send if packets_to_send > 0 else 0)
+            bytes_per_packet = int(bytes_to_send / packets_to_send if packets_to_send > 0 else 0) 
+            avg_bytes_per_pkt.append(bytes_per_packet)
 
             if num_flows + start_port > END_PORT:
                 i = 0
@@ -87,6 +92,8 @@ class FlowGen(object):
                     "bytes_per_packet": bytes_per_packet
                 })
 
+                rates.append(num_flows * bytes_to_send * link_percentage / self.total_bytes)
+
                 total_flows += (end_port - start_port + 1)
 
                 new_start = end_port + 1
@@ -97,6 +104,8 @@ class FlowGen(object):
                     start_port = new_start
 
         print("Total flows generated: %d" % total_flows)
+        print("Average bytes per packet across all flows: %d" % (sum(avg_bytes_per_pkt) / len(avg_bytes_per_pkt)))
+        print("Average rate percentage per stream: %f" % (sum(rates) / len(rates)))
         print("Total percentage across all streams: %f" % sum([s['rate'] for s in streams]))
         return streams
 
@@ -345,12 +354,17 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
+    flows_file = "/home/rising/trex_code/etc/flows/"+args.flows_file
+    args.flows_file = flows_file
+
+    print(args.flows_file)
+
     if args.mode == 'normal':
-        print(f"Starting normal traffic on port {args.port} for {args.duration} seconds from flows in {args.flows_file}")
+        print(f"Starting normal traffic on port {args.port} for {args.duration} seconds from flows in {flows_file}")
         run_normal(args)
     elif args.mode == 'complex':
-        print(f"Starting complex ramp scenario on port {args.port} from flows in {args.flows_file}")
+        print(f"Starting complex ramp scenario on port {args.port} from flows in {flows_file}")
         run_complex(args)
     elif args.mode == 'equal':
-        print(f"Starting equal sized flows scenario on port {args.port} for {args.duration} seconds from flows in {args.flows_file}")
+        print(f"Starting equal sized flows scenario on port {args.port} for {args.duration} seconds from flows in {flows_file}")
         run_equal_sized_flows(args)

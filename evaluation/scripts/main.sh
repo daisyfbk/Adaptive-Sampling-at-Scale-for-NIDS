@@ -55,11 +55,11 @@ loops=1
 time_to_monitor=80
 time_to_run=60
 
-stategies=("no_sampling" "proposal" "flow_sample" "packet_sample") # Keep this order
+stategies=("no_sampling" "proposal" "packet_sample" "queue_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
-flow_sample_configs=("100 1" "50 2.5")
-packet_sample_configs=("1000 0.01" "500 0.01")
+packet_sample_configs=("100 1" "50 2.5")
+queue_sample_configs=("1000 0.01" "500 0.01")
 
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
@@ -72,13 +72,16 @@ for threads in "${suricata_threads[@]}"; do
     sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
     
     for sampling_mode in "${stategies[@]}"; do
+        if [[ $sampling_mode != "proposal" ]]; then
+            continue
+        fi
         # Determine which configurations to use based on sampling mode
-        if [[ $sampling_mode == *"flow_sample"* ]]; then
-            sampling_configs=("${flow_sample_configs[@]}")
-            sampling_config_file=$ebpf_sampling_folder/etc/flow_sample.json
-        elif [[ $sampling_mode == *"packet_sample"* ]]; then
+        if [[ $sampling_mode == *"packet_sample"* ]]; then
             sampling_configs=("${packet_sample_configs[@]}")
             sampling_config_file=$ebpf_sampling_folder/etc/packet_sample.json
+        elif [[ $sampling_mode == *"queue_sample"* ]]; then
+            sampling_configs=("${queue_sample_configs[@]}")
+            sampling_config_file=$ebpf_sampling_folder/etc/queue_sample.json
         elif [[ $sampling_mode == *"proposal"* ]]; then
             sampling_configs=("probabilistic_cm") # "probabilistic" 
         else
@@ -90,7 +93,7 @@ for threads in "${suricata_threads[@]}"; do
         for sample_config in "${sampling_configs[@]}"; do
             echo "Sample config: $sample_config"
             # Update the sampling config in the JSON configuration file (only for sampling modes)
-            if [[ $sampling_mode == *"flow_sample"* || $sampling_mode == *"packet_sample"* ]]; then
+            if [[ $sampling_mode == *"packet_sample"* || $sampling_mode == *"queue_sample"* ]]; then
                 read -r packets window_size <<< "$sample_config"
                 echo "Updating sampling config: packets=$packets, window_size=$window_size"
 
@@ -105,10 +108,10 @@ for threads in "${suricata_threads[@]}"; do
                 fi
 
                 output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
-                if [[ $sampling_mode == *"flow_sample"* ]]; then
-                    output_folder_final=$output_folder_temp/"flow_sample_${packets}_${window_size}"/"loop_$i/"
-                elif [[ $sampling_mode == *"packet_sample"* ]]; then
+                if [[ $sampling_mode == *"packet_sample"* ]]; then
                     output_folder_final=$output_folder_temp/"packet_sample_${packets}_${window_size}"/"loop_$i/"
+                elif [[ $sampling_mode == *"queue_sample"* ]]; then
+                    output_folder_final=$output_folder_temp/"queue_sample_${packets}_${window_size}"/"loop_$i/"
                 elif [[ $sampling_mode == "proposal" ]]; then
                     output_folder_final=$output_folder_temp/"proposal_${sample_config}"/"loop_$i/"
                 fi
@@ -144,6 +147,7 @@ for threads in "${suricata_threads[@]}"; do
                 ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
                 ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
                 tcpreplay_pid=$!
+
                 # --- Mode-specific traffic generation and monitoring ---
                 if [[ "$mode" != "no_background" ]]; then
                     ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
@@ -154,6 +158,9 @@ for threads in "${suricata_threads[@]}"; do
 
                 wait $tcpreplay_pid 
                 scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
+
+
+
                 # --- Cleanup ---
                 echo "Finished sending traffic"
                 if [[ -f /usr/local/var/run/suricata.pid ]]; then
@@ -182,3 +189,5 @@ for threads in "${suricata_threads[@]}"; do
         done    
     done
 done
+
+for folder in $source_folder; do python3 pkts_and_alerts.py -i ../results/latest/$folder/ -o ../graphs/latest/$folder/

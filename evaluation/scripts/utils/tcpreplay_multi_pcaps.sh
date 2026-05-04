@@ -34,7 +34,6 @@ max_idx=${#pcaps_2015[@]}
 for ((i=0; i<max_idx; i++)); do
     for pcap in "${pcaps_2015[$i]}" "${pcaps_other[$i]}"; do
         [[ -z "$pcap" ]] && continue
-
         sleep $sleep_time
         echo "Sending $pcap..." | tee -a "$output_file"
         sudo numactl -C $cores tcpreplay -q -i $interface -M 750 "$pcap" 2>>"$error_file" 1>> "$output_file"

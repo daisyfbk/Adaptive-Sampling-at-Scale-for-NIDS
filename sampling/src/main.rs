@@ -55,7 +55,7 @@ fn main() {
     let final_window_size = (window_size * NANOSECONDS_IN_SECOND as f64) as u64; // Convert to nanoseconds for the eBPF code
 
     println!("Configuring sampling strategy `{}` with packets={} and window_size={} seconds", sampling_name, packets, window_size);
-    if sampling_name == "packet_sample" {
+    if sampling_name == "queue_sample" {
         let map_name = "queue_monitor";
         if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
             let mut value = vec![];
@@ -70,7 +70,7 @@ fn main() {
                 }
             }
         }
-    } else if sampling_name == "flow_sample" {
+    } else if sampling_name == "packet_sample" {
         let map_name = "sampler_map";
         if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
             let mut value = vec![];
