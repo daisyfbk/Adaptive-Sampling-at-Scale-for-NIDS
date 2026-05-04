@@ -50,5 +50,5 @@ if __name__ == '__main__':
 
     packets, bytes_list = read_flows(args.input_file)
     
-    output_file = args.output_folder + "/CDF_" + os.path.basename(args.input_file).replace(".txt", "") + "_flows.png"
+    output_file = args.output_folder + "/CDF_" + os.path.basename(args.input_file).replace(".txt", "") + ".png"
     plot_cdf(packets, bytes_list, output_file)

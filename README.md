@@ -1,8 +1,6 @@
 # NIDS Sampling
 
-TheThis work proposes a new form of sampling for NIDS
-
-
+This work proposes a new form of sampling for NIDS and evaluate it againast different strategies under different scenarios.
 
 ## Repository Structure
 
