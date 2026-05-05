@@ -1,5 +1,5 @@
 pkill -f 'main.sh'
-pkill -f 'monitor.sh'
+pkill -f 'monitor_interface.sh'
 sudo kill -9 $(ps aux | grep suricata | grep -v grep | awk '{print $2}')
 if [[ -f /usr/local/var/run/suricata.pid ]]; then
     sudo kill -INT $(cat /usr/local/var/run/suricata.pid)

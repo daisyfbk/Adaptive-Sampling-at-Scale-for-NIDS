@@ -11,7 +11,7 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 10000000000 /* 10 second in nanoseconds */
 
-#define FLOW_ENTRIES 54612
+#define FLOW_ENTRIES 150000 // 54612
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);

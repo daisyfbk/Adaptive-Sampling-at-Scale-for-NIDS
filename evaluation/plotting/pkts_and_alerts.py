@@ -280,28 +280,26 @@ def get_strategies_and_names(parsed_results, cores):
         parsed_results[cores].keys(),
         key=lambda s: (
             0 if s == "no_sampling" else
-            1 if "queue_sample_100_0.01" in s else
-            2 if "queue_sample_500_0.01" in s else
-            3 if "queue_sample_1000_0.01" in s else
-            4 if "packet_sample_25_5" in s else 
-            5 if "packet_sample_50_2.5" in s else
-            6 if "packet_sample_100_1" in s else 7
+            1 if "queue_packet_sample_2" in s else
+            2 if "queue_packet_sample_20" in s else
+            3 if "queue_packet_sample_200" in s else
+            4 if "flow_packet_sample_25_5" in s else 
+            5 if "flow_packet_sample_50_2.5" in s else 6
         )
     )
     strategies_names = []
     for strategy in strategies:
         if strategy == "no_sampling":
             strategies_names.append("No Sampling")
-        elif "packet_sample" in strategy:
+        elif "flow_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"Packet Sample\nN={n},T={t}s")
-        elif "queue_sample" in strategy:
+            strategies_names.append(f"Flow Packet Sample\nN={n},T={t}s")
+        elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
-            n = split_text[-2]
-            t = split_text[-1]
-            strategies_names.append(f"Queue Sample\nN={n},T={t}s")
+            n = split_text[-1]
+            strategies_names.append(f"Queue Packet Sample\nN=1/{n}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
@@ -387,7 +385,7 @@ def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cor
     ax2.tick_params(axis='y', labelcolor='green')
 
     ax.set_xticks(x)
-    ax.set_xticklabels(strategies_names, rotation=30, ha='center')
+    ax.set_xticklabels(strategies_names, rotation=50, ha='center')
     ax.grid(True, alpha=0.3, axis='y')
     
 def plot_packets_processed_and_found(parsed_results, output_folder, mode="signatures"):
@@ -419,8 +417,8 @@ def plot_cpu_usage(parsed_results, output_folder):
     # Colors for strategy types
     strategy_colors = {
         "no_sampling": "royalblue",
-        "packet_sample": "wheat",
-        "queue_sample": "#59a14f",
+        "flow_packet_sample": "wheat",
+        "queue_packet_sample": "#59a14f",
         "proposal": "firebrick"
     }
     # Markers to differentiate configurations within the same strategy type
@@ -451,10 +449,10 @@ def plot_cpu_usage(parsed_results, output_folder):
             # Determine strategy type and get color
             if "no_sampling" in strategy:
                 strategy_type = "no_sampling"
-            elif "packet_sample" in strategy:
-                strategy_type = "packet_sample"
-            elif "queue_sample" in strategy:
-                strategy_type = "queue_sample"
+            elif "flow_packet_sample" in strategy:
+                strategy_type = "flow_packet_sample"
+            elif "queue_packet_sample" in strategy:
+                strategy_type = "queue_packet_sample"
             elif "proposal" in strategy:
                 strategy_type = "proposal"
             else:

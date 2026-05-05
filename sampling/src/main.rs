@@ -14,7 +14,7 @@ use ctrlc;
 use clap::Parser;
 use serde_json;
 
-
+const SAMPLING_SCALE: f64 = 10000.0; // Scale factor for flow sampling to convert probabilities to integers
 const NANOSECONDS_IN_SECOND: u64 = 1000000000;
 
 #[derive(Parser, Debug)]
@@ -26,8 +26,16 @@ struct Args {
     sampling_config: String,
 }
 
+fn read_queue_packet_config(sampling_filepath: &Path) -> u32 {
+    let config_data = fs::read_to_string(sampling_filepath).expect("Failed to read sampling config file");
+    let config_json: serde_json::Value = serde_json::from_str(&config_data).expect("Failed to parse JSON");
+    
+    let packets = config_json["packets"].as_u64().expect("Failed to read 'packets' from config");
+    
+    return packets as u32;
+}
 
-fn configure_packet_sample(sampling_filepath: &Path) -> (u32, f64) {
+fn read_flow_packet_sample(sampling_filepath: &Path) -> (u32, f64) {
     let config_data = fs::read_to_string(sampling_filepath).expect("Failed to read sampling config file");
     let config_json: serde_json::Value = serde_json::from_str(&config_data).expect("Failed to parse JSON");
     
@@ -51,26 +59,25 @@ fn main() {
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let mut bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
 
-    let (packets, window_size) = configure_packet_sample(sampling_filepath);
-    let final_window_size = (window_size * NANOSECONDS_IN_SECOND as f64) as u64; // Convert to nanoseconds for the eBPF code
-
-    println!("Configuring sampling strategy `{}` with packets={} and window_size={} seconds", sampling_name, packets, window_size);
-    if sampling_name == "queue_sample" {
+    if sampling_name == "queue_packet_sample" {
+        let packets = read_queue_packet_config(sampling_filepath);
+        let percentage = ((1.0 / packets as f64) * SAMPLING_SCALE) as u32 ;
+        println!("Configuring sampling strategy `{}` with 1 packet for every {} ({}%) ", sampling_name, packets, percentage);
         let map_name = "queue_monitor";
         if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
             let mut value = vec![];
-            value.extend_from_slice(&packets.to_le_bytes());
-            value.extend_from_slice(&final_window_size.to_le_bytes());
-            value.extend_from_slice(&0u32.to_le_bytes());
-            value.extend_from_slice(&0u64.to_le_bytes());
-            for i in 0..64 {
+            value.extend_from_slice(&percentage.to_le_bytes());
+            for i in 0..128 {
                 let key_bytes = (i as u32).to_le_bytes();
                 if let Err(e) = map.update(&key_bytes, &value, libbpf_rs::MapFlags::ANY)  {
                     eprintln!("Failed to update map: {}", e);
                 }
             }
         }
-    } else if sampling_name == "packet_sample" {
+    } else if sampling_name == "flow_packet_sample" {
+        let (packets, window_size) = read_flow_packet_sample(sampling_filepath);
+        let final_window_size = (window_size * NANOSECONDS_IN_SECOND as f64) as u64; // Convert to nanoseconds for the eBPF code
+        println!("Configuring sampling strategy `{}` with packets={} and window_size={} seconds", sampling_name, packets, window_size);
         let map_name = "sampler_map";
         if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
             let mut value = vec![];
