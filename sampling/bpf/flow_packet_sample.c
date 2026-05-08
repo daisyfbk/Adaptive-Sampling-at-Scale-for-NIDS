@@ -135,14 +135,15 @@ int sample(struct xdp_md *ctx) {
             sampler = &default_sampler;
         }
 
-        if (sampler->window_size_ns > 0 && curr_time - flow->last_seen >= sampler->window_size_ns) {
+        if (sampler->window_size_ns != 0 && curr_time - flow->last_seen >= sampler->window_size_ns) {
             flow->packets = 0;
         }
 
-        if (sampler->packets_to_sample == 0 ||flow->packets < sampler->packets_to_sample) {
-            flow->packets++;
-            flow->last_seen = curr_time;
-            bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+        if (sampler->packets_to_sample == 0 || flow->packets < sampler->packets_to_sample) {
+            // flow->packets++; //  Use sync_fetch_and_add if concurrent updates are expected?
+            // flow->last_seen = curr_time;
+            // bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+            __sync_fetch_and_add(&flow->packets, 1);
             return XDP_PASS;
         }
 

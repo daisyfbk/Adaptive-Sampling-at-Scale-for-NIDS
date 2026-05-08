@@ -52,19 +52,17 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_AGH.txt 30") #  "2000000_BRAS.txt 10"
+flows_file_configs=("2000000_AGH.txt 30" "2000000_BRAS.txt 10" "2000000_MAWI.txt 40")
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
-# Sampling configurations (packets window_size) "0 0" 
+# Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("30" "5") # "60" "15"
+flow_packet_sample_t=("60" "30" "15" "5") 
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
-# failed runs
-# (10 5 10 30 10 60 25 15 25 60 50 60)
 queue_packet_sample_configs=("200" "20" "2")
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
@@ -210,6 +208,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    exit
                 done
             done    
         done

@@ -92,7 +92,7 @@ def parse_rx_log(path, name="throughput.log"):
         with open(rx_log_path, 'r') as f:
             packets_rx = f.readlines()[-2].split()[0]
           
-    return packets_rx
+    return int(packets_rx)
 
 def parse_xdp_log(path, name="sampling.log"):
     xdp_log_path = os.path.join(path, name)
@@ -104,7 +104,7 @@ def parse_xdp_log(path, name="sampling.log"):
                     packets_rx = line.split(":")[-1].strip()
                     break
           
-    return packets_rx
+    return int(packets_rx)
 
 def parse_pktgen_log(path, name="pktgen.log"):
     total_packets = 0
@@ -217,7 +217,7 @@ def process_non_baseline(input_folder, cores, parsed_results):
                     "strategy": strategy,
                     "tx_packets": total_tx_packets,
                     "rx_packets": rx_packets,
-                    "packets_filtered_by_xdp": int(total_tx_packets) - int(rx_packets) - packets_rx_by_suricata,
+                    "packets_filtered_by_xdp": rx_packets - packets_rx_by_suricata,
                     "packets_rx_by_suricata": packets_rx_by_suricata,
                     "drops": drops,
                     # "flows": flows,
@@ -535,7 +535,6 @@ def plot_heatmap_sampling(parsed_results, output_folder):
     baseline_alerts = set(parsed_results["baseline"]["unique_alerts"])
     flow_strategy_pattern = re.compile(r"flow_packet_sample_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
 
-    os.makedirs(output_folder, exist_ok=True)
     for cores in sorted(parsed_results.keys()):
         if cores == "baseline":
             continue
@@ -560,6 +559,8 @@ def plot_heatmap_sampling(parsed_results, output_folder):
 
         sig_matrix = np.full((len(n_values), len(t_values)), np.nan)
         alert_matrix = np.full((len(n_values), len(t_values)), np.nan)
+        drops_matrix = np.full((len(n_values), len(t_values)), np.nan)
+        xdp_rx_pct_matrix = np.full((len(n_values), len(t_values)), np.nan)
 
         for strategy, n_value, t_value in flow_points:
             data = parsed_results[cores][strategy][0]
@@ -568,30 +569,36 @@ def plot_heatmap_sampling(parsed_results, output_folder):
 
             sig_pct = len(non_baseline_sigs & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
             alert_pct = len(non_baseline_alerts & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
+            drops_count = int(data["drops"])
+            xdp_rx_pct = (int(data["rx_packets"]) / int(data["tx_packets"]) * 100) if int(data["tx_packets"]) > 0 else 0
 
             row = n_index[n_value]
             col = t_index[t_value]
             sig_matrix[row, col] = sig_pct
             alert_matrix[row, col] = alert_pct
+            drops_matrix[row, col] = drops_count
+            xdp_rx_pct_matrix[row, col] = xdp_rx_pct
 
-        for matrix, title, filename_prefix in [
-            (sig_matrix, "Correct Signatures (%)", "signatures"),
-            (alert_matrix, "Correct Alerts (%)", "alerts")
+        for matrix, title, filename_prefix, cmap, vmin, vmax, is_percentage in [
+            (sig_matrix, "Correct Signatures (%)", "signatures", "RdYlGn", 0, 100, True),
+            (alert_matrix, "Correct Alerts (%)", "alerts", "RdYlGn", 0, 100, True),
+            (drops_matrix, "Packets Dropped by Suricata", "drops", "RdYlGn_r", None, None, False),
+            (xdp_rx_pct_matrix, "Packets RX by XDP / TX (%)", "xdp_rx_pct", "RdYlGn", 0, 100, True)
         ]:
             fig, ax = plt.subplots(
                 figsize=(max(8, len(t_values) * 2.2), max(4.5, len(n_values) * 1.8))
             )
 
-            im = ax.imshow(matrix, cmap="RdYlGn", vmin=0, vmax=100, aspect="auto")
+            im = ax.imshow(matrix, cmap=cmap, vmin=vmin, vmax=vmax, aspect="auto")
             plt.colorbar(im, ax=ax, label=title)
 
             ax.set_xticks(np.arange(len(t_values)))
-            ax.set_xticklabels([f"{t:g}" for t in t_values])
+            ax.set_xticklabels([f"{t:g}" for t in t_values], fontsize=12)
             ax.set_yticks(np.arange(len(n_values)))
-            ax.set_yticklabels([f"{n:g}" for n in n_values])
-            ax.set_xlabel("T (s)")
-            ax.set_ylabel("N")
-            ax.set_title(title)
+            ax.set_yticklabels([f"{n:g}" for n in n_values], fontsize=12)
+            ax.set_xlabel("T (s)", fontsize=12)
+            ax.set_ylabel("N", fontsize=12)
+            ax.set_title(title, fontsize=12)
 
             ax.set_xticks(np.arange(-0.5, len(t_values), 1), minor=True)
             ax.set_yticks(np.arange(-0.5, len(n_values), 1), minor=True)
@@ -602,9 +609,10 @@ def plot_heatmap_sampling(parsed_results, output_folder):
                 for j in range(len(t_values)):
                     val = matrix[i, j]
                     if not np.isnan(val):
-                        ax.text(j, i, f"{val:.1f}%", ha="center", va="center", color="black", fontsize=9)
+                        label = f"{val:.1f}%" if is_percentage else f"{int(val):,}"
+                        ax.text(j, i, label, ha="center", va="center", color="black", fontsize=12)
 
-            plt.suptitle(f"Flow Sampling Detection Performance - Cores: {cores}")
+            plt.suptitle(f"Flow Sampling Detection Performance - Cores: {cores}", fontsize=14)
             plt.tight_layout()
             output_path = os.path.join(output_folder, f"heatmap_flow_sampling_{filename_prefix}_{cores}_cores.png")
             plt.savefig(output_path)
@@ -617,7 +625,11 @@ def main():
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
     parser.add_argument('-r', '--refresh', action='store_false', help='Whether to refresh the intermediate file by parsing the folders again')
     
+   
     args = parser.parse_args()
+
+    if not os.path.exists(args.output_folder):
+        os.makedirs(args.output_folder, exist_ok=True)
 
     intermediate_file = os.path.join(args.output_folder, "parsed_results.json")
     if os.path.exists(intermediate_file) and not args.refresh:
@@ -630,7 +642,7 @@ def main():
 
     # plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
     # plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
-    plot_cpu_usage(parsed_results, args.output_folder)
+    # plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder)
 
 
