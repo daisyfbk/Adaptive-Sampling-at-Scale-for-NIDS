@@ -12,7 +12,7 @@
 #define UINT_MAX 4294967295U
 
 #define N_HASHES 5
-#define COUNTMIN_SIZE 85196
+#define COUNTMIN_SIZE 100000
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 

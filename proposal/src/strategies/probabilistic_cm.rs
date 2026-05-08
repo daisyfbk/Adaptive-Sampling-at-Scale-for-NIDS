@@ -8,13 +8,13 @@ use crate::utils::btree_node_cm::BTreeNodeCM;
 
 
 pub const N_HASHES: u32 = 5;
-pub const COUNTMIN_SIZE: u32 = 85196;
+pub const COUNTMIN_SIZE: u32 = 100000;
 pub const COUNTMIN_ENTRY_SIZE: usize = 12;
 
 const MIN_K: u32 = 10;
 const MAX_K: u32 = 8198;
 
-const SCALE: u32 = 10000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
+const SCALE: u32 = 100000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
 
 const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale 
 

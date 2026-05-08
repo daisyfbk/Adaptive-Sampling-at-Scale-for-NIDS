@@ -1362,10 +1362,10 @@ defrag:
 #  "reject" or "ignore" (which is the default).
 
 flow:
-  memcap: 512 MiB
+  memcap: 16384 MiB
   #memcap-policy: ignore
-  hash-size: 65536
-  prealloc: 10000
+  hash-size: 327680 # 65536
+  prealloc: 50000 # 10000
   emergency-recovery: 30
   #managers: 1 # default to one flow manager
   #recyclers: 1 # default to one flow recycler thread
@@ -1515,7 +1515,7 @@ flow-timeouts:
 #                               # defaults to 8, if no configuration was provided. 0 means no limit.
 
 stream:
-  memcap: 128 MiB
+  memcap: 4096 MiB
   #memcap-policy: ignore
   checksum-validation: yes      # reject incorrect csums
   #midstream: false
@@ -1889,9 +1889,9 @@ rule-files:
 ## Auxiliary configuration files.
 ##
 
-classification-file: /home/hbeckerbrum/NIDS_project/NIDS_sampling/evaluation/etc/config/classification.config
-reference-config-file: /home/hbeckerbrum/NIDS_project/NIDS_sampling/evaluation/etc/config/reference.config
-threshold-file: /home/hbeckerbrum/NIDS_project/NIDS_sampling/evaluation/etc/config/threshold.config
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+threshold-file: /etc/suricata/threshold.config
 
 ##
 ## Suricata as a Firewall options (experimental)

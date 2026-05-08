@@ -164,7 +164,6 @@ def parse_cpu_usage_log(path, name="cpu_usage.log"):
     
     return cpu_usage_list
 
-
 def process_baseline(input_folder, parsed_results):
     baseline_folder = os.path.join(input_folder, "baseline")
     if os.path.isdir(baseline_folder):
@@ -179,13 +178,12 @@ def process_baseline(input_folder, parsed_results):
         result_loop = {
             "strategy": strategy,
             "packets": total_packets,
-            "flows": flows,
+            # "flows": flows,
             "alerts_count": alerts,
             "unique_signatures": unique_signatures,
             "unique_alerts": unique_alerts
         }
         parsed_results[strategy] = result_loop
-
 
 def process_non_baseline(input_folder, cores, parsed_results):
     cores = cores.split("_")[0]
@@ -222,7 +220,7 @@ def process_non_baseline(input_folder, cores, parsed_results):
                     "packets_filtered_by_xdp": int(total_tx_packets) - int(rx_packets) - packets_rx_by_suricata,
                     "packets_rx_by_suricata": packets_rx_by_suricata,
                     "drops": drops,
-                    "flows": flows,
+                    # "flows": flows,
                     "alerts_count": alerts,
                     "unique_signatures": unique_signatures,
                     "unique_alerts": unique_alerts,
@@ -258,7 +256,7 @@ def parse_folders(input_folder):
                     print("Correct Alerts to Baseline:", len(non_baseline_alerts & baseline_alerts), " Missed Alerts:", len(baseline_alerts - non_baseline_alerts), "Additional Alerts:", len(non_baseline_alerts - baseline_alerts))
                     print("Correct Signatures to Baseline:", len(non_baseline_signatures & baseline_signatures), " Missed Signatures:", len(baseline_signatures - non_baseline_signatures))
                     print("MISSED SIGNATURES:", baseline_signatures - non_baseline_signatures)
-                    print("Flows from PCAP in baseline but not in experiment:", len(parsed_results["baseline"]["flows"] - parsed_results[cores][strategy][0]["flows"]))
+                    # print("Flows from PCAP in baseline but not in experiment:", len(parsed_results["baseline"]["flows"] - parsed_results[cores][strategy][0]["flows"]))
                     print("Packets TX:", parsed_results[cores][strategy][0]["tx_packets"])
                     print("Packets RX:", parsed_results[cores][strategy][0]["rx_packets"])
                     packets_not_rx_by_os = int(parsed_results[cores][strategy][0]["tx_packets"]) - int(parsed_results[cores][strategy][0]["rx_packets"]) 
@@ -273,6 +271,52 @@ def parse_folders(input_folder):
                     print("--" * 30)
 
     return parsed_results
+
+
+def serialize_sets(obj):
+    if isinstance(obj, set):
+        return {"__type__": "set", "items": sorted(obj)}
+
+    return obj
+
+
+def save_to_intermediate_file(parsed_results, output_folder):
+    output_path = os.path.join(output_folder, "parsed_results.json")
+    with open(output_path, 'w') as f:
+        json.dump(parsed_results, f, indent=4, default=serialize_sets)
+
+def deserialize_sets(obj):
+    if isinstance(obj, dict) and obj.get("__type__") == "set":
+        return set(obj.get("items", []))
+
+    return obj
+
+
+def _normalize_legacy_set_fields(parsed_results):
+    # Backward compatibility for old JSON files where sets were stored as plain lists.
+    if "baseline" in parsed_results:
+        for key in ["unique_signatures", "unique_alerts"]:
+            if isinstance(parsed_results["baseline"].get(key), list):
+                parsed_results["baseline"][key] = set(parsed_results["baseline"][key])
+
+    for cores in parsed_results:
+        if cores == "baseline":
+            continue
+        for strategy in parsed_results[cores]:
+            for run in parsed_results[cores][strategy]:
+                for key in ["unique_signatures", "unique_alerts"]:
+                    if isinstance(run.get(key), list):
+                        run[key] = set(run[key])
+
+    return parsed_results
+
+def read_from_intermediate_file(input_folder):
+    input_path = os.path.join(input_folder, "parsed_results.json")
+    with open(input_path, 'r') as f:
+        parsed_results = json.load(f, object_hook=deserialize_sets)
+    return _normalize_legacy_set_fields(parsed_results)
+
+
 
 
 def get_strategies_and_names(parsed_results, cores):
@@ -483,17 +527,111 @@ def plot_cpu_usage(parsed_results, output_folder):
         plt.savefig(output_path)
         plt.close()
 
+
+
+
+def plot_heatmap_sampling(parsed_results, output_folder):
+    baseline_signatures = set(parsed_results["baseline"]["unique_signatures"])
+    baseline_alerts = set(parsed_results["baseline"]["unique_alerts"])
+    flow_strategy_pattern = re.compile(r"flow_packet_sample_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
+
+    os.makedirs(output_folder, exist_ok=True)
+    for cores in sorted(parsed_results.keys()):
+        if cores == "baseline":
+            continue
+
+        flow_points = []
+        for strategy in parsed_results[cores].keys():
+            match = flow_strategy_pattern.search(strategy)
+            if not match:
+                continue
+
+            n_value = float(match.group(1))
+            t_value = float(match.group(2))
+            flow_points.append((strategy, n_value, t_value))
+
+        if not flow_points:
+            continue
+
+        n_values = sorted({item[1] for item in flow_points})
+        t_values = sorted({item[2] for item in flow_points})
+        n_index = {value: idx for idx, value in enumerate(n_values)}
+        t_index = {value: idx for idx, value in enumerate(t_values)}
+
+        sig_matrix = np.full((len(n_values), len(t_values)), np.nan)
+        alert_matrix = np.full((len(n_values), len(t_values)), np.nan)
+
+        for strategy, n_value, t_value in flow_points:
+            data = parsed_results[cores][strategy][0]
+            non_baseline_sigs = set(data["unique_signatures"])
+            non_baseline_alerts = set(data["unique_alerts"])
+
+            sig_pct = len(non_baseline_sigs & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
+            alert_pct = len(non_baseline_alerts & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
+
+            row = n_index[n_value]
+            col = t_index[t_value]
+            sig_matrix[row, col] = sig_pct
+            alert_matrix[row, col] = alert_pct
+
+        for matrix, title, filename_prefix in [
+            (sig_matrix, "Correct Signatures (%)", "signatures"),
+            (alert_matrix, "Correct Alerts (%)", "alerts")
+        ]:
+            fig, ax = plt.subplots(
+                figsize=(max(8, len(t_values) * 2.2), max(4.5, len(n_values) * 1.8))
+            )
+
+            im = ax.imshow(matrix, cmap="RdYlGn", vmin=0, vmax=100, aspect="auto")
+            plt.colorbar(im, ax=ax, label=title)
+
+            ax.set_xticks(np.arange(len(t_values)))
+            ax.set_xticklabels([f"{t:g}" for t in t_values])
+            ax.set_yticks(np.arange(len(n_values)))
+            ax.set_yticklabels([f"{n:g}" for n in n_values])
+            ax.set_xlabel("T (s)")
+            ax.set_ylabel("N")
+            ax.set_title(title)
+
+            ax.set_xticks(np.arange(-0.5, len(t_values), 1), minor=True)
+            ax.set_yticks(np.arange(-0.5, len(n_values), 1), minor=True)
+            ax.grid(which="minor", color="white", linestyle="-", linewidth=1.5)
+            ax.tick_params(which="minor", bottom=False, left=False)
+
+            for i in range(len(n_values)):
+                for j in range(len(t_values)):
+                    val = matrix[i, j]
+                    if not np.isnan(val):
+                        ax.text(j, i, f"{val:.1f}%", ha="center", va="center", color="black", fontsize=9)
+
+            plt.suptitle(f"Flow Sampling Detection Performance - Cores: {cores}")
+            plt.tight_layout()
+            output_path = os.path.join(output_folder, f"heatmap_flow_sampling_{filename_prefix}_{cores}_cores.png")
+            plt.savefig(output_path)
+            plt.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
-    args = parser.parse_args()
+    parser.add_argument('-r', '--refresh', action='store_false', help='Whether to refresh the intermediate file by parsing the folders again')
     
-    parsed_results = parse_folders(args.input_folder)
+    args = parser.parse_args()
 
-    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
-    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    intermediate_file = os.path.join(args.output_folder, "parsed_results.json")
+    if os.path.exists(intermediate_file) and not args.refresh:
+        print("Reading parsed results from intermediate file...")
+        parsed_results = read_from_intermediate_file(args.output_folder)
+    else:
+        print("Parsing folders and saving results to intermediate file...")
+        parsed_results = parse_folders(args.input_folder)
+        save_to_intermediate_file(parsed_results, args.output_folder)
+
+    # plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
+    # plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
     plot_cpu_usage(parsed_results, args.output_folder)
+    plot_heatmap_sampling(parsed_results, args.output_folder)
 
 
 if __name__ == '__main__':

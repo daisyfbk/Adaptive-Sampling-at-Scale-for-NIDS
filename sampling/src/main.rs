@@ -145,6 +145,7 @@ fn main() {
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         let mut entries = Vec::new();
         
+        println!("\nAmount of entries in flow_monitor map: {}", map.keys().count());
         for key in map.keys() {
             if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
                 let value = value.unwrap();
@@ -156,10 +157,17 @@ fn main() {
         }
         
         entries.sort_by(|a, b| b.1.cmp(&a.1));
-        let top_entries: Vec<_> = entries.into_iter().take(25).collect();
+        let n = 10;
+        let top_entries: Vec<_> = entries.clone().iter().take(n).cloned().collect();
+        let last_entries: Vec<_> = entries.clone().iter().rev().take(n).cloned().collect();
         
-        println!("\nTop 25 biggest entries in flow_monitor map:");
+        println!("\nTop {} biggest entries in flow_monitor map:", n);
         for (key, packets) in top_entries {
+            println!("Key: {:?}, packets={}", key, packets);
+        }
+
+        println!("\nLast {} entries in flow_monitor map:", n);
+        for (key, packets) in last_entries {
             println!("Key: {:?}, packets={}", key, packets);
         }
     }

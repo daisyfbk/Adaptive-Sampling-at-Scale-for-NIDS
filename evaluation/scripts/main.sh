@@ -1,19 +1,17 @@
 #!/bin/bash
 
-if [ "$#" -ne 3 ]; then
-    echo "Usage: $0 <mode> <flows_file> <output_folder>"
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 <mode> <output_folder>"
     echo "  mode: no_background | complex | normal | equal"
-    echo "  flows_file: name of the file containing the flows to be replayed"
     echo "  output_folder: path to the output folder"
     exit 1
 fi
 
 mode=$1
-flows_file=$2
-output_folder=$3
+output_folder=$2
 
 if [[ "$mode" != "no_background" && "$mode" != "complex" && "$mode" != "normal" && "$mode" != "equal" ]]; then
-    echo "Invalid mode: $mode. Must be one of: no_background, complex, normal"
+    echo "Invalid mode: $mode. Must be one of: no_background, complex, normal, equal"
     exit 1
 fi
 
@@ -45,151 +43,175 @@ rx_nic_cores_num=39
 xdp_core="9-10"
 
 suricata_management_core="9-10"
-suricata_threads=(8) #(8 16 32)
+suricata_threads=(8) #16 32)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
 # Experiment settings
 loops=1
-time_to_monitor=80
+time_to_monitor=100
 time_to_run=60
 
+flows_file_configs=("2000000_AGH.txt 30") #  "2000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
-# Sampling configurations (packets window_size)
-# ("1000 1" "100 1" "10 1" "1000 5" "100 5" "10 5" "1000 25" "100 25" "10 25")
-# ("1000 1" "100 1" "1000 5" "100 5" "1000 25" "100 25" "1000 60" "100 60")
-flow_packet_sample_configs=("100 25" "50 10" "10 5" "5 2") #("100 1" "50 2.5")
+# Sampling configurations (packets window_size) "0 0" 
+flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
+flow_packet_sample_t=("30" "5") # "60" "15"
+for packets in "${flow_packet_sample_n[@]}"; do
+    for window_size in "${flow_packet_sample_t[@]}"; do
+        flow_packet_sample_configs+=("$packets $window_size")
+    done
+done
+# failed runs
+# (10 5 10 30 10 60 25 15 25 60 50 60)
 queue_packet_sample_configs=("200" "20" "2")
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Mode: $mode; Ruleset: $ruleset; config: $config;\n"
-for threads in "${suricata_threads[@]}"; do
-    suricata_thread_range="11-$(($threads + 10))"
-    suricata_cores_range="9-$(($threads + 10))"
+for flows_file_config in "${flows_file_configs[@]}"; do
+    read -r flows_file rate <<< "$flows_file_config"
 
-    sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
-    sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
-    
-    for sampling_mode in "${stategies[@]}"; do
-        # $sampling_mode != *"queue"* && 
-        if [[ $sampling_mode == *"proposal"* ]]; then
-            continue
-        fi
-        # Determine which configurations to use based on sampling mode
-        if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
-            sampling_configs=("${flow_packet_sample_configs[@]}")
-            sampling_config_file=$ebpf_sampling_folder/etc/flow_packet_sample.json
-        elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
-            sampling_configs=("${queue_packet_sample_configs[@]}")
-            sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
-        elif [[ $sampling_mode == *"proposal"* ]]; then
-            sampling_configs=("probabilistic_cm") # "probabilistic" 
-        else
-            sampling_configs=("dummy") # For no_sampling, use a single dummy config
-            unset sampling_config_file
-        fi
+    for threads in "${suricata_threads[@]}"; do
+        suricata_thread_range="11-$(($threads + 10))"
+        suricata_cores_range="9-$(($threads + 10))"
 
-        echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
-        for sample_config in "${sampling_configs[@]}"; do
-            echo "Sample config: $sample_config"
-            # Update the sampling config in the JSON configuration file (only for sampling modes)
+        sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
+        sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
+        
+        for sampling_mode in "${stategies[@]}"; do
+            if [[ $sampling_mode != *"flow"* ]]; then
+                continue
+            fi
+            # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
-                read -r packets window_size <<< "$sample_config"
-                echo "Updating sampling config: packets=$packets, window_size=$window_size"
-                sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
-                sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
+                sampling_configs=("${flow_packet_sample_configs[@]}")
+                sampling_config_file=$ebpf_sampling_folder/etc/flow_packet_sample.json
             elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
-                read -r packets <<< "$sample_config"
-                echo "Updating sampling config: packets=$packets"
-                sed -i "s/\"packets\":.*/\"packets\": $packets/" $sampling_config_file
+                sampling_configs=("${queue_packet_sample_configs[@]}")
+                sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
+            elif [[ $sampling_mode == *"proposal"* ]]; then
+                sampling_configs=("probabilistic_cm") # "probabilistic" 
+            else
+                sampling_configs=("dummy") # For no_sampling, use a single dummy config
+                unset sampling_config_file
             fi
 
-            for i in $(seq 1 $loops); do
-                output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
-                if [[ $mode == "no_background" ]]; then
-                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
-                fi
-
-                output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
+            echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
+            for sample_config in "${sampling_configs[@]}"; do
+                echo "Sample config: $sample_config"
+                # Update the sampling config in the JSON configuration file (only for sampling modes)
                 if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
-                    output_folder_final=$output_folder_temp/"flow_packet_sample_${packets}_${window_size}"/"loop_$i/"
+                    read -r packets window_size <<< "$sample_config"
+                    echo "Updating sampling config: packets=$packets, window_size=$window_size"
+                    sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
+                    sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
                 elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
-                    output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
-                elif [[ $sampling_mode == "proposal" ]]; then
-                    output_folder_final=$output_folder_temp/"proposal_${sample_config}"/"loop_$i/"
+                    read -r packets <<< "$sample_config"
+                    echo "Updating sampling config: packets=$packets"
+                    sed -i "s/\"packets\":.*/\"packets\": $packets/" $sampling_config_file
                 fi
 
-                if [[ "$0" != /* ]]; then
-                    output_folder_final="$source_folder"/"$output_folder_final"
-                fi
-                mkdir -p "$output_folder_final"
+                for i in $(seq 1 $loops); do
+                    output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
+                    if [[ $mode == "no_background" ]]; then
+                        output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
+                    fi
 
-                # Start sampling/proposal if needed
-                if [[ -v sampling_config_file ]]; then
-                    cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
-                    sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
-                    sampling_pid=$!
-                elif [[ $sampling_mode == *"proposal"* ]]; then
-                    cargo build --manifest-path $proposal_folder/Cargo.toml
-                    sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -t "$sample_config" > "$output_folder_final"/proposal.log 2>&1 &
-                    sampling_pid=$!
-                fi
-                
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                
-                echo "Starting mpstat and RX/TX monitoring..."
-                mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
-                bash monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
-                monitor_pid=$!
-                sleep 5
+                    output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
+                    if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
+                        output_folder_final=$output_folder_temp/"flow_packet_sample_${packets}_${window_size}"/"loop_$i/"
+                    elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
+                        output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
+                    elif [[ $sampling_mode == "proposal" ]]; then
+                        output_folder_final=$output_folder_temp/"proposal_${sample_config}"/"loop_$i/"
+                    fi
 
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                echo "Sending Traffic with TCPReplay..."
-                ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
-                ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
-                tcpreplay_pid=$!
+                    if [[ "$0" != /* ]]; then
+                        output_folder_final="$source_folder"/"$output_folder_final"
+                    fi
+                    mkdir -p "$output_folder_final"
 
-                # --- Mode-specific traffic generation and monitoring ---
-                if [[ "$mode" != "no_background" ]]; then
-                    ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
+                    # Start sampling/proposal if needed
+                    if [[ -v sampling_config_file ]]; then
+                        cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                        sampling_pid=$!
+                    elif [[ $sampling_mode == *"proposal"* ]]; then
+                        cargo build --manifest-path $proposal_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -t "$sample_config" > "$output_folder_final"/proposal.log 2>&1 &
+                        sampling_pid=$!
+                    fi
+                    
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    
+                    echo "Starting mpstat and RX/TX monitoring..."
+                    mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
+                    bash monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
+                    monitor_pid=$!
+                    sleep 5
+
+                    printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    echo "Sending Traffic with TCPReplay..."
+                    ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
+                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
+                    tcpreplay_pid=$!
+
+                    # --- Mode-specific traffic generation and monitoring ---
+                    if [[ "$mode" != "no_background" ]]; then
+                        ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
+                        sleep 5
+                        printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/flows_from_file_simple.py -f $flows_file -r $rate -d $time_to_run -l ~/trex_code/out/trex.log"
+                    fi
+
+                    wait $tcpreplay_pid 
+                    scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
+
+                    # --- Cleanup ---
+                    echo "Finished sending traffic"
+                    if [[ -f /usr/local/var/run/suricata.pid ]]; then
+                        echo "Stopping Suricata..."
+                        sudo kill -INT $(cat /usr/local/var/run/suricata.pid)
+                        suricata_pid=$(cat /usr/local/var/run/suricata.pid)
+                        while [ -e /proc/$suricata_pid ]
+                        do
+                            echo "Process: $suricata_pid is still running"
+                            sleep 2
+                        done
+                        echo "Process $suricata_pid has finished"
+                        if [[ -f /usr/local/var/run/suricata.pid ]]; then
+                            sudo rm /usr/local/var/run/suricata.pid
+                        fi
+                    fi
+
+                    if [[ "$mode" != "no_background" ]]; then
+                        ssh $tx_host@$tx_ip "sudo rm -rf /dev/hugepages/*"
+                        ssh $tx_host@$tx_ip "sudo rm -rf /mnt/huge/*"
+                        ssh $tx_host@$tx_ip "sudo pkill -f t-rex-64"
+                    fi
+
+                    if [[ -v sampling_pid ]]; then
+                        echo "Stopping sampling process..."
+                        sudo kill -INT $sampling_pid
+                        while [ -e /proc/$sampling_pid ]
+                        do
+                            echo "Process: $sampling_pid is still running"
+                            sleep 2
+                        done
+                        echo "Process $sampling_pid has finished"
+                    fi
+
+                    echo "Waiting for monitor to finish..."
+                    wait $monitor_pid
+                    echo "Monitor process $monitor_pid has finished"
+
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/send_pcaps.py --pcap_file ~/trex_code/background_pcaps/BRAS/10times.pcap -l ~/trex_code/out/trex.log"
-                    # python3 ~/trex_code/etc/trex/flows_from_file_simple.py -d $time_to_run -f $flows_file -l ~/trex_code/out/trex.log"
-                    # python3 ~/trex_code/etc/trex/flows_from_file.py -m $mode -d $time_to_run -f $flows_file -l ~/trex_code/out/trex.log"
-                fi
-
-                wait $tcpreplay_pid 
-                scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
-
-                # --- Cleanup ---
-                echo "Finished sending traffic"
-                if [[ -f /usr/local/var/run/suricata.pid ]]; then
-                    echo "Stopping Suricata..."
-                    sudo kill -INT $(cat /usr/local/var/run/suricata.pid)
-                    sudo rm /usr/local/var/run/suricata.pid
-                fi
-
-                if [[ "$mode" != "no_background" ]]; then
-                    ssh $tx_host@$tx_ip "sudo rm -rf /dev/hugepages/*"
-                    ssh $tx_host@$tx_ip "sudo rm -rf /mnt/huge/*"
-                    ssh $tx_host@$tx_ip "sudo pkill -f t-rex-64"
-                fi
-
-                if [[ -v sampling_pid ]]; then
-                    echo "Stopping sampling process..."
-                    sudo kill -INT $sampling_pid
-                fi
-
-                echo "Waiting for monitor to finish..."
-                wait $monitor_pid
-
-                sleep 5
-                printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-            done
-        done    
+                done
+            done    
+        done
     done
 done
