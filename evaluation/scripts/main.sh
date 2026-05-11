@@ -40,7 +40,7 @@ ruleset=$source_folder/../etc/rulesets/emerging-all.rules
 rx_nic_cores="9-47"
 rx_nic_cores_num=39
 
-xdp_core="9-10"
+xdp_core="9"
 
 suricata_management_core="9-10"
 suricata_threads=(8) #16 32)
@@ -52,7 +52,7 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_AGH.txt 30" "2000000_BRAS.txt 10" "2000000_MAWI.txt 40")
+flows_file_configs=("2000000_MAWI.txt 40") # "2000000_AGH.txt 30"  "2000000_BRAS.txt 10" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -63,7 +63,8 @@ for packets in "${flow_packet_sample_n[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
-queue_packet_sample_configs=("200" "20" "2")
+flow_packet_sample_configs=("10 60")
+queue_packet_sample_configs=("20" "2")
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Mode: $mode; Ruleset: $ruleset; config: $config;\n"
@@ -208,7 +209,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    exit
                 done
             done    
         done

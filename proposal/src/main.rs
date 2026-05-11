@@ -280,7 +280,7 @@ fn main() {
                 cpu_usages.iter().sum::<f32>() / cpu_usages.len() as f32
             };
 
-            let monitoring_output = monitor_dropped_pkts_suricata(&args.suricata_folder.clone(), &prev_packets, &prev_drops);
+            let monitoring_output = monitor_dropped_pkts_suricata(&args.suricata_folder.clone(), prev_packets, prev_drops);
             (prev_packets, prev_drops, drops_percent) = if let Some((prev_packets, prev_drops, drops_percent)) = monitoring_output {
                 (prev_packets, prev_drops, drops_percent)
             } else {
@@ -331,75 +331,75 @@ fn main() {
     let ebpf_monitor_ready = Arc::new(AtomicBool::new(false));
     let t_ebpf_monitor_ready = ebpf_monitor_ready.clone();
 
-    let _order_map = thread::spawn(move || {
-        loop {
-            println!("(Ordering) Timestamp {} - Spawning thread to compute top flows and adjust sampling...", chrono::Utc::now().timestamp_millis());        
-            if t_sampling_type == "probabilistic_cm" {
-                let (cm_pos, packets) = order_cms_positions(&t_bpf_object_clone);
-                let mut ordered_cm_pos = t_ordered_cm_pos.lock().unwrap();
-                *ordered_cm_pos = cm_pos;
-                let mut total_packets_lock = t_total_packets.lock().unwrap();
-                *total_packets_lock = packets;
-            } else {
-                let (flows, packets) = order_flows(&t_bpf_object_clone);
-                let mut ordered_flows = t_ordered_flows.lock().unwrap();
-                *ordered_flows = flows;
-                let mut total_packets_lock = t_total_packets.lock().unwrap();
-                *total_packets_lock = packets;
-            }
-            t_ebpf_monitor_ready.store(true, Ordering::SeqCst);
-            thread::sleep(std::time::Duration::from_millis(ORDER_EBPF_MAP_ENTRIES_INTERVAL));
-        }
-    });
+    // let _order_map = thread::spawn(move || {
+    //     loop {
+    //         println!("(Ordering) Timestamp {} - Spawning thread to compute top flows and adjust sampling...", chrono::Utc::now().timestamp_millis());        
+    //         // if t_sampling_type == "probabilistic_cm" {
+    //         //     let (cm_pos, packets) = order_cms_positions(&t_bpf_object_clone);
+    //         //     let mut ordered_cm_pos = t_ordered_cm_pos.lock().unwrap();
+    //         //     *ordered_cm_pos = cm_pos;
+    //         //     let mut total_packets_lock = t_total_packets.lock().unwrap();
+    //         //     *total_packets_lock = packets;
+    //         // } else {
+    //         //     let (flows, packets) = order_flows(&t_bpf_object_clone);
+    //         //     let mut ordered_flows = t_ordered_flows.lock().unwrap();
+    //         //     *ordered_flows = flows;
+    //         //     let mut total_packets_lock = t_total_packets.lock().unwrap();
+    //         //     *total_packets_lock = packets;
+    //         // }
+    //         t_ebpf_monitor_ready.store(true, Ordering::SeqCst);
+    //         thread::sleep(std::time::Duration::from_millis(ORDER_EBPF_MAP_ENTRIES_INTERVAL));
+    //     }
+    // });
 
     /* Loop until CTRL-C  */
     while running.load(Ordering::SeqCst) {
-        let k_changed_local = k_changed.load(Ordering::SeqCst);
-        if k_changed_local {
-            println!("(Metric) Timestamp {} - Metric change detected. Adjusting sampling if needed...", chrono::Utc::now().timestamp_millis());
-            let local_action = *action.lock().unwrap();
-            if local_action == SamplingMetric::CpuUsageIncrease || local_action == SamplingMetric::DroppedPacketsIncrease{
-                sampling_class.increase_k(
-                    if local_action == SamplingMetric::DroppedPacketsIncrease {
-                        true
-                    } else {
-                        false
-                    },
-                );
+        // let k_changed_local = k_changed.load(Ordering::SeqCst);
+        // if k_changed_local {
+        //     println!("(Metric) Timestamp {} - Metric change detected. Adjusting sampling if needed...", chrono::Utc::now().timestamp_millis());
+        //     let local_action = *action.lock().unwrap();
+        //     if local_action == SamplingMetric::CpuUsageIncrease || local_action == SamplingMetric::DroppedPacketsIncrease{
+        //         sampling_class.increase_k(
+        //             if local_action == SamplingMetric::DroppedPacketsIncrease {
+        //                 true
+        //             } else {
+        //                 false
+        //             },
+        //         );
 
-                if ebpf_monitor_ready.load(Ordering::SeqCst) {
-                    println!("(Ordering) Timestamp {} - Adjusting sampling based on new top flows", chrono::Utc::now().timestamp_millis());
-                    if args.type_sampling == "probabilistic_cm" {
-                        let ordered_cm_pos = ordered_cm_pos.lock().unwrap();
-                        sampling_class.increase_sampling(
-                            &bpf_object,
-                            BTreeSet::new(),
-                            ordered_cm_pos.clone(), total_packets.lock().unwrap().clone(),
-                        );
-                    } else {
-                        let ordered_flows = ordered_flows.lock().unwrap();
-                        sampling_class.increase_sampling(
-                            &bpf_object,
-                            ordered_flows.clone(),
-                            BTreeSet::new(), total_packets.lock().unwrap().clone(),
-                        );
-                    }
-                    ebpf_monitor_ready.store(false, Ordering::SeqCst);
-                    println!("(Ordering) Timestamp {} - Finished adjusting sampling map", chrono::Utc::now().timestamp_millis());
-                }
-            } else if local_action == SamplingMetric::CpuUsageDecrease || local_action == SamplingMetric::DroppedPacketsDecrease{
-                sampling_class.decrease_k(
-                    if local_action == SamplingMetric::DroppedPacketsDecrease {
-                        true
-                    } else {
-                        false
-                    },
-                );
-                sampling_class.decrease_sampling(&bpf_object);
-            }
+        //         if ebpf_monitor_ready.load(Ordering::SeqCst) {
+        //             println!("(Ordering) Timestamp {} - Adjusting sampling based on new top flows", chrono::Utc::now().timestamp_millis());
+        //             // if args.type_sampling == "probabilistic_cm" {
+        //             //     let ordered_cm_pos = ordered_cm_pos.lock().unwrap();
+        //             //     sampling_class.increase_sampling(
+        //             //         &bpf_object,
+        //             //         BTreeSet::new(),
+        //             //         ordered_cm_pos.clone(), total_packets.lock().unwrap().clone(),
+        //             //     );
+        //             // } else {
+        //             //     let ordered_flows = ordered_flows.lock().unwrap();
+        //             //     sampling_class.increase_sampling(
+        //             //         &bpf_object,
+        //             //         ordered_flows.clone(),
+        //             //         BTreeSet::new(), total_packets.lock().unwrap().clone(),
+        //             //     );
+        //             // }
+        //             ebpf_monitor_ready.store(false, Ordering::SeqCst);
+        //             println!("(Ordering) Timestamp {} - Finished adjusting sampling map", chrono::Utc::now().timestamp_millis());
+        //         }
+        //     } else if local_action == SamplingMetric::CpuUsageDecrease || local_action == SamplingMetric::DroppedPacketsDecrease{
+        //         sampling_class.decrease_k(
+        //             if local_action == SamplingMetric::DroppedPacketsDecrease {
+        //                 true
+        //             } else {
+        //                 false
+        //             },
+        //         );
+        //         sampling_class.decrease_sampling(&bpf_object);
+        //     }
 
-            k_changed.store(false, Ordering::SeqCst);
-        }
+        //     k_changed.store(false, Ordering::SeqCst);
+        // }
     }
 
     let mut total_packets: u32 = 0;

@@ -185,10 +185,13 @@ def process_baseline(input_folder, parsed_results):
         }
         parsed_results[strategy] = result_loop
 
-def process_non_baseline(input_folder, cores, parsed_results):
+def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=None):
     cores = cores.split("_")[0]
+    skip_for_core = folders_to_skip.get(cores, set()) if folders_to_skip else set()
     for strategy in os.listdir(input_folder):
         strategy_path = os.path.join(input_folder, strategy)
+        if strategy in skip_for_core:
+            continue
         if os.path.isdir(strategy_path): 
             if cores not in parsed_results:
                 parsed_results[cores] = {}
@@ -228,10 +231,13 @@ def process_non_baseline(input_folder, cores, parsed_results):
                 }
                 parsed_results[cores][strategy].append(result_loop)
              
-def parse_folders(input_folder):
-    parsed_results = {}
+def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse_baseline=True):
+    if parsed_results is None:
+        parsed_results = {}
 
-    process_baseline(input_folder, parsed_results)
+    if parse_baseline and "baseline" not in parsed_results:
+        process_baseline(input_folder, parsed_results)
+
     for cores in os.listdir(input_folder):
         cores_folder = os.path.join(input_folder, cores)
         if not os.path.isdir(cores_folder):
@@ -240,7 +246,7 @@ def parse_folders(input_folder):
         if cores == "baseline":
             continue
 
-        process_non_baseline(cores_folder, cores, parsed_results)
+        process_non_baseline(cores_folder, cores, parsed_results, folders_to_skip=folders_to_skip)
 
     # Check alerts not in baseline strategy   
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
@@ -273,12 +279,71 @@ def parse_folders(input_folder):
     return parsed_results
 
 
+
+
+def get_parsed_results_strategy_keys(parsed_results):
+    strategy_keys = {}
+    for cores in parsed_results:
+        if cores == "baseline":
+            continue
+        strategy_keys[cores] = set(parsed_results[cores].keys())
+    return strategy_keys
+
+def get_folder_strategy_keys(input_folder):
+    strategy_keys = {}
+    folder_paths = {}
+
+    for cores in os.listdir(input_folder):
+        cores_folder = os.path.join(input_folder, cores)
+        if not os.path.isdir(cores_folder) or cores == "baseline":
+            continue
+
+        normalized_core = cores.split("_")[0]
+        for strategy in os.listdir(cores_folder):
+            strategy_path = os.path.join(cores_folder, strategy)
+            if not os.path.isdir(strategy_path):
+                continue
+
+            strategy_keys.setdefault(normalized_core, set()).add(strategy)
+            folder_paths.setdefault(normalized_core, {})[strategy] = strategy_path
+
+    return strategy_keys, folder_paths
+
+def build_folders_to_skip(input_folder, parsed_results):
+    json_keys = get_parsed_results_strategy_keys(parsed_results)
+    folder_keys, folder_paths = get_folder_strategy_keys(input_folder)
+
+    folders_to_skip_by_core = {}
+    folders_to_skip_paths = []
+
+    all_cores = sorted(set(json_keys.keys()) | set(folder_keys.keys()))
+    for core in all_cores:
+        json_strategies = json_keys.get(core, set())
+        disk_strategies = folder_keys.get(core, set())
+
+        matched = json_strategies & disk_strategies
+        only_in_json = json_strategies - disk_strategies
+        only_in_disk = disk_strategies - json_strategies
+
+        if matched:
+            folders_to_skip_by_core[core] = matched
+            for strategy in sorted(matched):
+                strategy_path = folder_paths.get(core, {}).get(strategy)
+                if strategy_path:
+                    folders_to_skip_paths.append(strategy_path)
+
+        print(f"Core {core} - matched: {len(matched)}, only_in_json: {len(only_in_json)}, only_in_disk: {len(only_in_disk)}")
+
+    return folders_to_skip_by_core, sorted(folders_to_skip_paths)
+
+
+
+
 def serialize_sets(obj):
     if isinstance(obj, set):
         return {"__type__": "set", "items": sorted(obj)}
 
     return obj
-
 
 def save_to_intermediate_file(parsed_results, output_folder):
     output_path = os.path.join(output_folder, "parsed_results.json")
@@ -290,7 +355,6 @@ def deserialize_sets(obj):
         return set(obj.get("items", []))
 
     return obj
-
 
 def _normalize_legacy_set_fields(parsed_results):
     # Backward compatibility for old JSON files where sets were stored as plain lists.
@@ -327,8 +391,9 @@ def get_strategies_and_names(parsed_results, cores):
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
             3 if "queue_packet_sample_200" in s else
-            4 if "flow_packet_sample_25_5" in s else 
-            5 if "flow_packet_sample_50_2.5" in s else 6
+            4 if "flow_packet_sample_100_60" in s else 
+            5 if "flow_packet_sample_1000_60" in s else 
+            6 if "proposal" in s else 7
         )
     )
     strategies_names = []
@@ -347,7 +412,8 @@ def get_strategies_and_names(parsed_results, cores):
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
-    return strategies, strategies_names
+        
+    return strategies[:11], strategies_names[:11]
 
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []
@@ -437,7 +503,7 @@ def plot_packets_processed_and_found(parsed_results, output_folder, mode="signat
         if cores == "baseline":
             continue
 
-        fig, ax = plt.subplots(figsize=(10, 6))
+        fig, ax = plt.subplots(figsize=(12, 6))
 
         strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
         x = np.arange(len(strategies))
@@ -526,9 +592,6 @@ def plot_cpu_usage(parsed_results, output_folder):
         output_path = os.path.join(final_output_folder, f'cpu_usage_timeline_{cores}_cores.png')
         plt.savefig(output_path)
         plt.close()
-
-
-
 
 def plot_heatmap_sampling(parsed_results, output_folder):
     baseline_signatures = set(parsed_results["baseline"]["unique_signatures"])
@@ -623,26 +686,41 @@ def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
-    parser.add_argument('-r', '--refresh', action='store_false', help='Whether to refresh the intermediate file by parsing the folders again')
+    parser.add_argument('-r', '--refresh', choices=['no', 'partial', 'full'], default='no', help='Whether to refresh the intermediate file by parsing the folders again')
     
-   
     args = parser.parse_args()
 
     if not os.path.exists(args.output_folder):
         os.makedirs(args.output_folder, exist_ok=True)
 
     intermediate_file = os.path.join(args.output_folder, "parsed_results.json")
-    if os.path.exists(intermediate_file) and not args.refresh:
+    if os.path.exists(intermediate_file) and args.refresh == "no":
         print("Reading parsed results from intermediate file...")
         parsed_results = read_from_intermediate_file(args.output_folder)
+    elif os.path.exists(intermediate_file) and args.refresh == "partial":
+        print("Reading parsed results from intermediate file (partial refresh)...")
+        parsed_results = read_from_intermediate_file(args.output_folder)
+        folders_to_skip_by_core, folders_to_skip_paths = build_folders_to_skip(args.input_folder, parsed_results)
+
+        print(f"Folders to skip: {len(folders_to_skip_paths)}")
+        for folder_path in folders_to_skip_paths:
+            print(f"  - {folder_path}")
+
+        parsed_results = parse_folders(
+            args.input_folder,
+            parsed_results=parsed_results,
+            folders_to_skip=folders_to_skip_by_core,
+            parse_baseline=False
+        )
+        save_to_intermediate_file(parsed_results, args.output_folder)
     else:
         print("Parsing folders and saving results to intermediate file...")
         parsed_results = parse_folders(args.input_folder)
         save_to_intermediate_file(parsed_results, args.output_folder)
 
-    # plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
-    # plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
-    # plot_cpu_usage(parsed_results, args.output_folder)
+    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
+    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder)
 
 

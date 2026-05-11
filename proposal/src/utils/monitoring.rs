@@ -3,12 +3,11 @@ use sysinfo::System;
 
 use std::fs::File;
 
-pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &u64, prev_drop_count: &u64) -> Option<(u64, u64, u64)> {
+pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, u64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
-
     if let Ok(file) = File::open(&stats_file) {
-        let mut new_packets = 0;
-        let mut new_drops = 0;
+        let mut new_packets: u64 = 0;
+        let mut new_drops: u64 = 0;
 
         let file = BufReader::new(file);
         let mut lines: Vec<String> = file.lines().filter_map(|line| line.ok()).collect();
@@ -33,13 +32,13 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: &
             }
         }
 
-        if new_packets == 0 || new_packets == *prev_packet_count {
+        if new_packets == 0 || new_packets == prev_packet_count {
             return None;
         }
 
-        let delta_packets = new_packets - *prev_packet_count;
-        let delta_drops = new_drops - *prev_drop_count;
-        if *prev_packet_count > 0u64 {
+        let delta_packets = new_packets - prev_packet_count;
+        let delta_drops = new_drops - prev_drop_count;
+        if prev_packet_count > 0u64 {
             println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
         }
 

@@ -8,14 +8,13 @@ use crate::utils::btree_node_cm::BTreeNodeCM;
 
 
 pub const N_HASHES: u32 = 5;
-pub const COUNTMIN_SIZE: u32 = 100000;
+pub const COUNTMIN_SIZE: u32 = 500000; // 100000;
 pub const COUNTMIN_ENTRY_SIZE: usize = 12;
 
 const MIN_K: u32 = 10;
 const MAX_K: u32 = 8198;
 
 const SCALE: u32 = 100000; // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
-
 const SAMPLING_MAP_VALUE_SIZE: usize = 8; // 4 bytes for percentage and 4 bytes for scale 
 
 
@@ -129,6 +128,10 @@ impl ProbabilisticSamplingCm {
             }
             println!("Hash id percentage used: {:?}", hash_array_percent_used);
             println!("(Sampling) Timestamp {} - CMS positions being sampled after increase: {} ", chrono::Utc::now().timestamp_millis(), self.cm_pos_to_sample.len());
+            println!("(Sampling) Timestamp {} - Top 5 positions to sample percentages", chrono::Utc::now().timestamp_millis());
+            for i in 0..self.cm_pos_to_sample.len().min(5) {
+                println!("(Sampling) Timestamp {} - Node percentage: {}%, Sampling percentage: {}%", chrono::Utc::now().timestamp_millis(), node_percentage[i], sampling_percentage[i]);
+            }
             println!("(Sampling) Timestamp {} - Last 5 positions to sample percentages", chrono::Utc::now().timestamp_millis());
             for i in 0..self.cm_pos_to_sample.len().min(5) {
                 println!("(Sampling) Timestamp {} - Node percentage: {}%, Sampling percentage: {}%", chrono::Utc::now().timestamp_millis(), node_percentage[node_percentage.len() - 1 - i], sampling_percentage[sampling_percentage.len() - 1 - i]);

@@ -12,7 +12,7 @@
 #define UINT_MAX 4294967295U
 
 #define N_HASHES 5
-#define COUNTMIN_SIZE 100000
+#define COUNTMIN_SIZE 500000
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 
@@ -74,7 +74,6 @@ static void countmin_add(five_tuple *key){
 
     __u64 now = bpf_ktime_get_ns();
     __u32 i = 0;
-    __u32 min_count = UINT_MAX;
     bpf_repeat(N_HASHES) {
         __u32 position = (hash_flow_key(key, i) % COUNTMIN_SIZE) + (i * COUNTMIN_SIZE);
         if (position >= N_HASHES*COUNTMIN_SIZE) continue;
@@ -87,10 +86,6 @@ static void countmin_add(five_tuple *key){
         }
 
         __sync_fetch_and_add(&array->values[position].packets, 1);
-
-        if (array->values[position].packets < min_count) {
-            min_count = array->values[position].packets;
-        }
 
         i++;
         if (i >= N_HASHES) break;

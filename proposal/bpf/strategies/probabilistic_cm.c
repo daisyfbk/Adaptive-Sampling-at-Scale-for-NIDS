@@ -29,6 +29,8 @@ int probabilistic_cm_sampling(struct xdp_md *ctx) {
         __sync_fetch_and_add(counter, 1);
     }
 
+    return XDP_DROP;
+
     __u16 ethertype;
     __u16 vlan;
     if (!parse_eth_and_vlan(&parser, &ethertype, &vlan))
