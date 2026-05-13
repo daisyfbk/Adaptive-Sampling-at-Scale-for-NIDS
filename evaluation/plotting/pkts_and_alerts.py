@@ -413,7 +413,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
         
-    return strategies[:11], strategies_names[:11]
+    return strategies[:6], strategies_names[:6]
 
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []

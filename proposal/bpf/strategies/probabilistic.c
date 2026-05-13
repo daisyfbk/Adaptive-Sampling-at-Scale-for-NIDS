@@ -9,7 +9,9 @@
 #include "../parser.h"
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
-#define FLOW_ENTRIES 32768
+#define FLOW_ENTRIES 10000
+
+#define SCALE 100000
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -32,7 +34,7 @@ typedef struct __attribute__((__packed__)) {
 } flow_info;
 
 struct {
-    __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
+    __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, five_tuple);
     __type(value, flow_info);
     __uint(max_entries, FLOW_ENTRIES); 
@@ -40,8 +42,7 @@ struct {
 
 
 typedef struct __attribute__((__packed__)) {
-    const __u32 percentage_to_sample;
-    const __u32 scale; /* Scale to convert percentage to a value between 0 and scale to deal with floats in user space */
+    __u32 percentage_to_sample;
 } flow_sampling_config;
 
 struct {
@@ -123,18 +124,16 @@ int probabilistic_sampling(struct xdp_md *ctx) {
         if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
             flow->packets = 0;
         }
-
-        flow->packets++;
+        __sync_fetch_and_add(&flow->packets, 1);
         flow->last_seen = curr_time;
-        bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
     }else{
         flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
     }
 
     flow_sampling_config *sampling_config = bpf_map_lookup_elem(&flows_to_sample, &flow_key);
-    if (sampling_config){
-        if (bpf_get_prandom_u32() % sampling_config->scale < sampling_config->percentage_to_sample) { 
+    if (sampling_config && flow){
+        if (bpf_get_prandom_u32() % SCALE < sampling_config->percentage_to_sample) { 
             return XDP_DROP;
         }
     }

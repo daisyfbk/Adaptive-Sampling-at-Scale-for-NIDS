@@ -3,7 +3,7 @@ use sysinfo::System;
 
 use std::fs::File;
 
-pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, u64)> {
+pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, f64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
     if let Ok(file) = File::open(&stats_file) {
         let mut new_packets: u64 = 0;
@@ -39,11 +39,17 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u
         let delta_packets = new_packets - prev_packet_count;
         let delta_drops = new_drops - prev_drop_count;
         if prev_packet_count > 0u64 {
-            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
+            let old_drop_percent = (100*prev_drop_count) as f64 / prev_packet_count as f64;
+            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, old_drop_percent);
         }
 
-        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, (100*delta_drops)/delta_packets);
-        return Some((delta_packets, delta_drops, (100*delta_drops)/delta_packets));
+        let drops_percent = if delta_packets > 0 {
+            (100*delta_drops) as f64 / delta_packets as f64
+        } else {
+            0.0
+        };
+        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, drops_percent);
+        return Some((new_packets, new_drops, drops_percent));
     } else {
         eprintln!("Failed to open {}", stats_file);
     }

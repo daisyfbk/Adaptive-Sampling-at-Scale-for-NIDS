@@ -11,7 +11,6 @@ def find_biggest_flow(eve_file):
             for line in f:
                 try:
                     event = json.loads(line)
-                    
                     if event.get('event_type') == 'flow':
                         five_tuple = event.get('src_ip'), event.get('src_port'), event.get('dest_ip'), event.get('dest_port'), event.get('proto')
                         if five_tuple not in unique_flows:

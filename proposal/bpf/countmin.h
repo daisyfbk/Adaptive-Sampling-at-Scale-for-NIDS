@@ -35,7 +35,6 @@ struct {
 
 typedef struct __attribute__((__packed__)) {
     const __u32 percentage_to_sample;
-    const __u32 scale; /* Scale to convert percentage to a value between 0 and scale to deal with floats in user space */
 } sampling_entry;
 
 struct {
@@ -67,33 +66,38 @@ static __u32 hash_flow_key(five_tuple *flow_key, __u32 hash_index) {
 }
 
 
-static void countmin_add(five_tuple *key){
+static __u32 countmin_add(five_tuple *key){
     __u32 countmin_key = 0;
     countmin_array *array = bpf_map_lookup_elem(&countmin, &countmin_key);
-    if (!array) return;
+    if (!array) return 0;
 
     __u64 now = bpf_ktime_get_ns();
     __u32 i = 0;
+    __u32 min_count = UINT_MAX;
     bpf_repeat(N_HASHES) {
         __u32 position = (hash_flow_key(key, i) % COUNTMIN_SIZE) + (i * COUNTMIN_SIZE);
         if (position >= N_HASHES*COUNTMIN_SIZE) continue;
 
-        if (now >= array->values[position].last_seen) {
-            if (now - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
-                array->values[position].packets = 0;
-            }
-            array->values[position].last_seen = now;
-        }
+        // if (now >= array->values[position].last_seen) {
+        //     if (now - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
+        //         array->values[position].packets = 0;
+        //     }
+        //     array->values[position].last_seen = now;
+        // }
 
         __sync_fetch_and_add(&array->values[position].packets, 1);
-
+        if (array->values[position].packets < min_count) {
+            min_count = array->values[position].packets;
+        }
         i++;
         if (i >= N_HASHES) break;
     }
+
+    return min_count;
 }
 
 
-static __u32 sampling_lookup(five_tuple *key, __u32 *sampling_scale){
+static __u32 sampling_lookup(five_tuple *key){
     __u32 min_sampling_percentage = UINT_MAX;
     __u32 i = 0;
     bpf_repeat(N_HASHES) {
@@ -103,7 +107,6 @@ static __u32 sampling_lookup(five_tuple *key, __u32 *sampling_scale){
         sampling_entry *entry = bpf_map_lookup_elem(&cm_pos_to_sample, &position);
         if (entry && entry->percentage_to_sample < min_sampling_percentage) {
             min_sampling_percentage = entry->percentage_to_sample;
-            *sampling_scale = entry->scale;
         }
 
         i++;

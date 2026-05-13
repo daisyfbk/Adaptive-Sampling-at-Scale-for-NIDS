@@ -148,29 +148,31 @@ impl SamplingClass {
     }
 }
 
-
 fn order_flows(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNode>, u64) {
     let mut total_packets: u64 = 0;
     let mut ordered_flows = BTreeSet::<BTreeNode>::new();
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
-        println!("(Ordering) Timestamp {} - Found flow_monitor map. {} entries found.", chrono::Utc::now().timestamp_millis(), map.keys().count());
-        for key in map.keys() {
-            if let Ok(Some(value)) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-                if value.is_empty() == false && value.len() >= 12 {
-                    let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
-                    ordered_flows.insert(BTreeNode {
-                        packet_count: packet_count as u64,
-                        flow_key: key.clone(),
-                    });
-                    total_packets += packet_count as u64;
-                }
+        let map_entries_count = map.keys().count() as u32;
+        println!("(Ordering) Timestamp {} - Found flow_monitor map. {} entries found.", chrono::Utc::now().timestamp_millis(), map_entries_count);
+        let batch_map_iter = match map.lookup_batch(map_entries_count, libbpf_rs::MapFlags::ANY, libbpf_rs::MapFlags::ANY) {
+            Ok(iter) => iter,
+            Err(_) => return (ordered_flows, total_packets),
+        };
+
+        for (key, value) in batch_map_iter {
+            if value.is_empty() == false && value.len() >= 12 {
+                let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+                ordered_flows.insert(BTreeNode {
+                    packet_count: packet_count as u64,
+                    flow_key: key.clone(),
+                });
+                total_packets += packet_count as u64;
             }
         }
         println!("(Ordering) Timestamp {} - Finished reading flow_monitor map and ordering flows.", chrono::Utc::now().timestamp_millis());
     }
     (ordered_flows, total_packets)
 }
-
 
 fn order_cms_positions(bpf_object: &libbpf_rs::Object) -> (BTreeSet<BTreeNodeCM>, u64) {
     let mut total_packets: [u64; N_HASHES as usize] = [0u64; N_HASHES as usize];
@@ -233,7 +235,7 @@ fn main() {
         .find(|x| x.name() == prog_name.as_str())
         .expect(&format!("Failed to find program `{}`", prog_name));
 
-    let xdp_flags = XdpFlags::SKB_MODE;
+    let xdp_flags = XdpFlags::DRV_MODE;
     let xdp_prog = Xdp::new(prog.as_fd());
     if let Err(e) = xdp_prog.attach(
         args.if_index.try_into().expect("Failed converting to i32"),
@@ -271,7 +273,7 @@ fn main() {
         let mut sys = s;
         let mut prev_packets = 0u64;
         let mut prev_drops = 0u64;
-        let mut drops_percent;
+        let mut drops_percent: f64;
         loop {
             let cpu_usages = monitor_cpus(&mut sys, args.cores_start, args.cores_end);
             let avg = if cpu_usages.is_empty() {
@@ -284,7 +286,7 @@ fn main() {
             (prev_packets, prev_drops, drops_percent) = if let Some((prev_packets, prev_drops, drops_percent)) = monitoring_output {
                 (prev_packets, prev_drops, drops_percent)
             } else {
-                (prev_packets, prev_drops, 0)
+                (prev_packets, prev_drops, -1.0)
             };
 
             let cpu_usage_decision = if avg > INCREASE_CPU_USAGE_THRESHOLD {
@@ -297,8 +299,8 @@ fn main() {
 
             let dropped_pkts_decision = if drops_percent > DROPPED_PACKETS_THRESHOLD {
                 SamplingMetric::DroppedPacketsIncrease
-            } else if drops_percent == 0 {
-                SamplingMetric::DroppedPacketsDecrease
+            /*} else if drops_percent == 0.0 {
+                SamplingMetric::DroppedPacketsDecrease */
             } else {
                 SamplingMetric::Nothing
             };
@@ -331,75 +333,75 @@ fn main() {
     let ebpf_monitor_ready = Arc::new(AtomicBool::new(false));
     let t_ebpf_monitor_ready = ebpf_monitor_ready.clone();
 
-    // let _order_map = thread::spawn(move || {
-    //     loop {
-    //         println!("(Ordering) Timestamp {} - Spawning thread to compute top flows and adjust sampling...", chrono::Utc::now().timestamp_millis());        
-    //         // if t_sampling_type == "probabilistic_cm" {
-    //         //     let (cm_pos, packets) = order_cms_positions(&t_bpf_object_clone);
-    //         //     let mut ordered_cm_pos = t_ordered_cm_pos.lock().unwrap();
-    //         //     *ordered_cm_pos = cm_pos;
-    //         //     let mut total_packets_lock = t_total_packets.lock().unwrap();
-    //         //     *total_packets_lock = packets;
-    //         // } else {
-    //         //     let (flows, packets) = order_flows(&t_bpf_object_clone);
-    //         //     let mut ordered_flows = t_ordered_flows.lock().unwrap();
-    //         //     *ordered_flows = flows;
-    //         //     let mut total_packets_lock = t_total_packets.lock().unwrap();
-    //         //     *total_packets_lock = packets;
-    //         // }
-    //         t_ebpf_monitor_ready.store(true, Ordering::SeqCst);
-    //         thread::sleep(std::time::Duration::from_millis(ORDER_EBPF_MAP_ENTRIES_INTERVAL));
-    //     }
-    // });
+    let _order_map = thread::spawn(move || {
+        loop {
+            println!("(Ordering) Timestamp {} - Spawning thread to compute top flows and adjust sampling...", chrono::Utc::now().timestamp_millis());        
+            if t_sampling_type == "probabilistic_cm" {
+                let (cm_pos, packets) = order_cms_positions(&t_bpf_object_clone);
+                let mut ordered_cm_pos = t_ordered_cm_pos.lock().unwrap();
+                *ordered_cm_pos = cm_pos;
+                let mut total_packets_lock = t_total_packets.lock().unwrap();
+                *total_packets_lock = packets;
+            } else {
+                let (flows, packets) = order_flows(&t_bpf_object_clone);
+                let mut ordered_flows = t_ordered_flows.lock().unwrap();
+                *ordered_flows = flows;
+                let mut total_packets_lock = t_total_packets.lock().unwrap();
+                *total_packets_lock = packets;
+            }
+            t_ebpf_monitor_ready.store(true, Ordering::SeqCst);
+            thread::sleep(std::time::Duration::from_millis(ORDER_EBPF_MAP_ENTRIES_INTERVAL));
+        }
+    });
 
     /* Loop until CTRL-C  */
     while running.load(Ordering::SeqCst) {
-        // let k_changed_local = k_changed.load(Ordering::SeqCst);
-        // if k_changed_local {
-        //     println!("(Metric) Timestamp {} - Metric change detected. Adjusting sampling if needed...", chrono::Utc::now().timestamp_millis());
-        //     let local_action = *action.lock().unwrap();
-        //     if local_action == SamplingMetric::CpuUsageIncrease || local_action == SamplingMetric::DroppedPacketsIncrease{
-        //         sampling_class.increase_k(
-        //             if local_action == SamplingMetric::DroppedPacketsIncrease {
-        //                 true
-        //             } else {
-        //                 false
-        //             },
-        //         );
+        let k_changed_local = k_changed.load(Ordering::SeqCst);
+        if k_changed_local {
+            println!("(Metric) Timestamp {} - Metric change detected. Adjusting sampling if needed...", chrono::Utc::now().timestamp_millis());
+            let local_action = *action.lock().unwrap();
+            if local_action == SamplingMetric::CpuUsageIncrease || local_action == SamplingMetric::DroppedPacketsIncrease{
+                sampling_class.increase_k(
+                    if local_action == SamplingMetric::DroppedPacketsIncrease {
+                        true
+                    } else {
+                        false
+                    },
+                );
 
-        //         if ebpf_monitor_ready.load(Ordering::SeqCst) {
-        //             println!("(Ordering) Timestamp {} - Adjusting sampling based on new top flows", chrono::Utc::now().timestamp_millis());
-        //             // if args.type_sampling == "probabilistic_cm" {
-        //             //     let ordered_cm_pos = ordered_cm_pos.lock().unwrap();
-        //             //     sampling_class.increase_sampling(
-        //             //         &bpf_object,
-        //             //         BTreeSet::new(),
-        //             //         ordered_cm_pos.clone(), total_packets.lock().unwrap().clone(),
-        //             //     );
-        //             // } else {
-        //             //     let ordered_flows = ordered_flows.lock().unwrap();
-        //             //     sampling_class.increase_sampling(
-        //             //         &bpf_object,
-        //             //         ordered_flows.clone(),
-        //             //         BTreeSet::new(), total_packets.lock().unwrap().clone(),
-        //             //     );
-        //             // }
-        //             ebpf_monitor_ready.store(false, Ordering::SeqCst);
-        //             println!("(Ordering) Timestamp {} - Finished adjusting sampling map", chrono::Utc::now().timestamp_millis());
-        //         }
-        //     } else if local_action == SamplingMetric::CpuUsageDecrease || local_action == SamplingMetric::DroppedPacketsDecrease{
-        //         sampling_class.decrease_k(
-        //             if local_action == SamplingMetric::DroppedPacketsDecrease {
-        //                 true
-        //             } else {
-        //                 false
-        //             },
-        //         );
-        //         sampling_class.decrease_sampling(&bpf_object);
-        //     }
+                if ebpf_monitor_ready.load(Ordering::SeqCst) {
+                    println!("(Ordering) Timestamp {} - Adjusting sampling based on new top flows", chrono::Utc::now().timestamp_millis());
+                    if args.type_sampling == "probabilistic_cm" {
+                        let ordered_cm_pos = ordered_cm_pos.lock().unwrap();
+                        sampling_class.increase_sampling(
+                            &bpf_object,
+                            BTreeSet::new(),
+                            ordered_cm_pos.clone(), total_packets.lock().unwrap().clone(),
+                        );
+                    } else {
+                        let ordered_flows = ordered_flows.lock().unwrap();
+                        sampling_class.increase_sampling(
+                            &bpf_object,
+                            ordered_flows.clone(),
+                            BTreeSet::new(), total_packets.lock().unwrap().clone(),
+                        );
+                    }
+                    ebpf_monitor_ready.store(false, Ordering::SeqCst);
+                    println!("(Ordering) Timestamp {} - Finished adjusting sampling map", chrono::Utc::now().timestamp_millis());
+                }
+            } else if local_action == SamplingMetric::CpuUsageDecrease || local_action == SamplingMetric::DroppedPacketsDecrease{
+                sampling_class.decrease_k(
+                    if local_action == SamplingMetric::DroppedPacketsDecrease {
+                        true
+                    } else {
+                        false
+                    },
+                );
+                sampling_class.decrease_sampling(&bpf_object);
+            }
 
-        //     k_changed.store(false, Ordering::SeqCst);
-        // }
+            k_changed.store(false, Ordering::SeqCst);
+        }
     }
 
     let mut total_packets: u32 = 0;
@@ -412,6 +414,17 @@ fn main() {
         }
     }
     println!("(Info) Timestamp {} - Ending program and detaching XDP. Total packets observed: {}", chrono::Utc::now().timestamp_millis(), total_packets);
+
+    let mut packets_dropped: u32 = 0;
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "packets_dropped") {
+        if let Ok(value) = map.lookup(&0u32.to_le_bytes(), libbpf_rs::MapFlags::ANY) {
+            let value = value.unwrap();
+            if value.is_empty() == false && value.len() >= 4 {
+                packets_dropped = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+            }
+        }
+    }
+    println!("(Info) Timestamp {} - Ending program and detaching XDP. Packets dropped: {}", chrono::Utc::now().timestamp_millis(), packets_dropped);
 
     /* Detach the XDP code from the interface because it by default outlives the user plane program  */
     if let Err(e) = xdp_prog.detach(

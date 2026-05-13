@@ -11,7 +11,7 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 10000000000 /* 10 second in nanoseconds */
 
-#define FLOW_ENTRIES 2100000 // 54612
+#define FLOW_ENTRIES 800000 // 2100000 // 54612
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -140,10 +140,9 @@ int sample(struct xdp_md *ctx) {
         }
 
         if (sampler->packets_to_sample == 0 || flow->packets < sampler->packets_to_sample) {
-            // flow->packets++; //  Use sync_fetch_and_add if concurrent updates are expected?
-            // flow->last_seen = curr_time;
-            // bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
-            __sync_fetch_and_add(&flow->packets, 1);
+            flow->packets++;
+            flow->last_seen = curr_time;
+            bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
             return XDP_PASS;
         }
 

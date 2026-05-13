@@ -9,13 +9,14 @@
 #include "../parser.h"
 #include "../countmin.h"
 
+#define SCALE 1000000 // Scale to convert percentage to a value between 0 and SCALE to deal with floats in user space
+
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
     __type(value, __u32);
     __uint(max_entries, 1);
 } total_packet_count SEC(".maps");
-
 
 SEC("xdp")
 int probabilistic_cm_sampling(struct xdp_md *ctx) {
@@ -28,8 +29,6 @@ int probabilistic_cm_sampling(struct xdp_md *ctx) {
     if (counter){
         __sync_fetch_and_add(counter, 1);
     }
-
-    return XDP_DROP;
 
     __u16 ethertype;
     __u16 vlan;
@@ -84,11 +83,10 @@ int probabilistic_cm_sampling(struct xdp_md *ctx) {
     flow_key.dport = dport;
 
     countmin_add(&flow_key);
-
-    __u32 sampling_scale = 0;
-    __u32 sampling_percentage = sampling_lookup(&flow_key, &sampling_scale);
+    __u32 sampling_percentage = sampling_lookup(&flow_key);
     if (sampling_percentage > 0) {
-        if (bpf_get_prandom_u32() % sampling_scale < sampling_percentage) {
+        __u32 rand = bpf_get_prandom_u32();
+        if (rand % SCALE < sampling_percentage) {
             return XDP_DROP;
         }
     }

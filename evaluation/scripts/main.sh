@@ -52,18 +52,17 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_MAWI.txt 40") # "2000000_AGH.txt 30"  "2000000_BRAS.txt 10" 
+flows_file_configs=("2000000_MAWI.txt 40" ) # "2000000_BRAS.txt 10" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60" "30" "15" "5") 
+flow_packet_sample_t=("60") # "30" "15" "5") 
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
-flow_packet_sample_configs=("10 60")
 queue_packet_sample_configs=("20" "2")
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
@@ -79,7 +78,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"flow"* ]]; then
+            if [[ $sampling_mode != *"proposal"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -90,7 +89,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("probabilistic_cm") # "probabilistic" 
+                sampling_configs=("probabilistic") #  "probabilistic_cm"
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -130,7 +129,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         output_folder_final="$source_folder"/"$output_folder_final"
                     fi
                     mkdir -p "$output_folder_final"
+                    rm -rf "$output_folder_final"/*
 
+                    sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/kernel_traces.log 2>&1 &
                     # Start sampling/proposal if needed
                     if [[ -v sampling_config_file ]]; then
                         cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
@@ -206,7 +207,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Waiting for monitor to finish..."
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
-
+                    sudo pkill -f 'trace_pipe'
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 done
