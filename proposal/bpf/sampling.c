@@ -6,10 +6,12 @@
 #include <string.h>
 #include <stdbool.h>
 
-#include "../parser.h"
+#include "parser.h"
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
-#define FLOW_ENTRIES 32768
+#define FLOW_ENTRIES 2100000
+
+const __u64 SCALE = 1000; 
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -27,7 +29,7 @@ typedef struct __attribute__((__packed__)){
 } five_tuple;
 
 typedef struct __attribute__((__packed__)) {
-    __u32 packets;
+    __u64 packets;
     __u64 last_seen;
 } flow_info;
 
@@ -39,20 +41,8 @@ struct {
 } flow_monitor SEC(".maps");
 
 
-typedef struct __attribute__((__packed__)) {
-    const __u32 percentage_to_sample;
-    const __u32 scale; /* Scale to convert percentage to a value between 0 and scale to deal with floats in user space */
-} flow_sampling_config;
-
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, five_tuple);
-    __type(value, flow_sampling_config);
-    __uint(max_entries, FLOW_ENTRIES); 
-} flows_to_sample SEC(".maps");
-
 SEC("xdp")
-int probabilistic_sampling(struct xdp_md *ctx) {
+int sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,
@@ -126,18 +116,21 @@ int probabilistic_sampling(struct xdp_md *ctx) {
 
         flow->packets++;
         flow->last_seen = curr_time;
-        bpf_map_update_elem(&flow_monitor, &flow_key, flow, BPF_ANY);
+
+        __u64 sample = (SCALE*(flow->packets*flow->packets)) / (__u64)100000;
+        if (sample > SCALE) {
+            sample = SCALE;
+        }
+
+        if (bpf_get_prandom_u32() % SCALE < sample) {
+            return XDP_DROP;
+        }
+        // bpf_printk("Flow: %u packets, sample: %u\n", flow->packets, sample);
     }else{
         flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
     }
 
-    flow_sampling_config *sampling_config = bpf_map_lookup_elem(&flows_to_sample, &flow_key);
-    if (sampling_config){
-        if (bpf_get_prandom_u32() % sampling_config->scale < sampling_config->percentage_to_sample) { 
-            return XDP_DROP;
-        }
-    }
     return XDP_PASS;
 }
 

@@ -52,7 +52,7 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_MAWI.txt 40") # "2000000_AGH.txt 30"  "2000000_BRAS.txt 10" 
+flows_file_configs=("2000000_AGH.txt 30" "2000000_MAWI.txt 40") #  "2000000_BRAS.txt 10"  "2000000_BRAS.txt 10" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -79,7 +79,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"flow"* ]]; then
+            if [[ $sampling_mode != *"proposal"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -90,7 +90,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("probabilistic_cm") # "probabilistic" 
+                sampling_configs=("simple") # "probabilistic" 
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -130,6 +130,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         output_folder_final="$source_folder"/"$output_folder_final"
                     fi
                     mkdir -p "$output_folder_final"
+                    rm -f "$output_folder_final"/*
 
                     # Start sampling/proposal if needed
                     if [[ -v sampling_config_file ]]; then
@@ -138,9 +139,11 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* ]]; then
                         cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -t "$sample_config" > "$output_folder_final"/proposal.log 2>&1 &
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/proposal.log 2>&1 &
                         sampling_pid=$!
                     fi
+
+                    sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
@@ -206,6 +209,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Waiting for monitor to finish..."
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
+
+                    sudo pkill -f 'trace_pipe'
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'

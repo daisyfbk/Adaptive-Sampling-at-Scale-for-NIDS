@@ -43,7 +43,7 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u
         }
 
         println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, (100*delta_drops)/delta_packets);
-        return Some((delta_packets, delta_drops, (100*delta_drops)/delta_packets));
+        return Some((new_packets, new_drops, (100*delta_drops)/delta_packets));
     } else {
         eprintln!("Failed to open {}", stats_file);
     }
