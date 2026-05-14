@@ -10,6 +10,7 @@ use libbpf_rs::MapCore;
 use libbpf_rs::Xdp;
 use libbpf_rs::XdpFlags;
 
+use libbpf_rs::libbpf_sys::bpf_object;
 use libc::{if_nametoindex};
 
 use clap::Parser;
@@ -22,7 +23,7 @@ mod utils {
 }
 
 use crate::utils::constants::*;
-use crate::utils::monitoring::{monitor_cpus, monitor_dropped_pkts_suricata};
+use crate::utils::monitoring::*;
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -127,6 +128,8 @@ fn main() {
     let k_changed = Arc::new(AtomicBool::new(false));
     let k_changed_cl = k_changed.clone();
 
+    let suricata_folder_clone = args.suricata_folder.clone();
+
     let _monitor_metrics = thread::spawn(move || {
         let mut sys = s;
         let mut prev_packets = 0u64;
@@ -140,7 +143,7 @@ fn main() {
                 cpu_usages.iter().sum::<f32>() / cpu_usages.len() as f32
             };
 
-            let monitoring_output = monitor_dropped_pkts_suricata(&args.suricata_folder.clone(), prev_packets, prev_drops);
+            let monitoring_output = monitor_dropped_pkts_suricata(&suricata_folder_clone, prev_packets, prev_drops);
             (prev_packets, prev_drops, drops_percent) = if let Some((prev_packets, prev_drops, drops_percent)) = monitoring_output {
                 (prev_packets, prev_drops, drops_percent)
             } else {
@@ -175,6 +178,12 @@ fn main() {
         }
     });
 
+    let bpf_object_cl = bpf_object.clone();
+    let _monitor_alerts = thread::spawn(move || {
+        if let Err(e) = monitor_suricata_alerts(&args.suricata_folder, &bpf_object_cl) {
+            eprintln!("Error monitoring Suricata alerts: {:?}", e);
+        }
+    });
     println!("Running XDP program. Press CTRL-C to gracefully stop it");
 
 

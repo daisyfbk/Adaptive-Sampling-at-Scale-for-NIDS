@@ -41,6 +41,14 @@ struct {
 } flow_monitor SEC(".maps");
 
 
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
+    __type(key, five_tuple);
+    __type(value, __u8);
+    __uint(max_entries, FLOW_ENTRIES); 
+} alerted_flows SEC(".maps");
+
+
 SEC("xdp")
 int sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
@@ -117,6 +125,7 @@ int sampling(struct xdp_md *ctx) {
         flow->packets++;
         flow->last_seen = curr_time;
 
+        __u8 *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
         __u64 sample = (SCALE*(flow->packets*flow->packets)) / (__u64)100000;
         if (sample > SCALE) {
             sample = SCALE;
@@ -125,7 +134,6 @@ int sampling(struct xdp_md *ctx) {
         if (bpf_get_prandom_u32() % SCALE < sample) {
             return XDP_DROP;
         }
-        // bpf_printk("Flow: %u packets, sample: %u\n", flow->packets, sample);
     }else{
         flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);

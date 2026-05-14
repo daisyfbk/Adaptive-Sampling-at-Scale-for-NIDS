@@ -1,7 +1,12 @@
-use std::io::{BufRead, BufReader};
+use std::{collections::{HashMap, HashSet}, io::{BufRead, BufReader}};
 use sysinfo::System;
 
 use std::fs::File;
+use std::path::Path;
+
+use libbpf_rs::MapCore;
+
+use notify::{RecommendedWatcher, Watcher, RecursiveMode, Config};
 
 pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, u64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
@@ -62,4 +67,133 @@ pub fn monitor_cpus(system: &mut System, start_core: u8, end_core: u8) -> Vec<f3
         }
     }
     cpu_usages
+}
+
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+struct FiveTuple {
+    src_ip: [u8; 16],
+    dst_ip: [u8; 16],
+    src_port: u16,
+    dst_port: u16,
+    protocol: u8,
+}
+
+#[derive(Debug)]
+struct Alert{
+    five_tuple: FiveTuple,
+    signature: String,
+    priority: String,
+}
+
+fn parse_ip_address(ip_str: &str) -> [u8; 16] {
+    let mut ip_bytes = [0u8; 16];
+    if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                ip_bytes[0..4].copy_from_slice(&v4.octets());
+            }
+            std::net::IpAddr::V6(v6) => {
+                ip_bytes.copy_from_slice(&v6.octets());
+            }
+        }
+    }
+    ip_bytes
+}
+
+fn protocol_string_to_u8(protocol: &str) -> u8 {
+    match protocol.to_uppercase().as_str() {
+        "TCP" => 6,
+        "UDP" => 17,
+        "ICMP" => 1,
+        _ => 0,
+    }
+}
+
+fn process_alert(line: &str) -> Alert {
+    let split_line: Vec<&str> = line.split(' ').collect(); 
+    let last_pos = split_line.len() - 1;
+
+    let dirty_signature = split_line.get(3).unwrap_or(&"Unknown signature");
+    let clean_signature = dirty_signature.trim_matches(&['[', ']'][..]);
+
+    let mut dest_ap = split_line.get(last_pos).unwrap_or(&"Unknown destination").split(':');
+    let mut src_ap = split_line.get(last_pos-2).unwrap_or(&"Unknown destination").split(':');
+
+    let protocol = split_line.get(last_pos-3).unwrap_or(&"Unknown protocol");
+    let protocol_str_len = protocol.len();
+    let protocol_str = &protocol[1..protocol_str_len-1];
+
+    let five_tuple = FiveTuple {
+        src_ip: parse_ip_address(src_ap.next().unwrap_or("0.0.0.0")),
+        dst_ip: parse_ip_address(dest_ap.next().unwrap_or("0.0.0.0")),
+        src_port: src_ap.next().and_then(|s: &str| s.parse::<u16>().ok()).unwrap_or(0),
+        dst_port: dest_ap.next().and_then(|s: &str| s.parse::<u16>().ok()).unwrap_or(0),
+        protocol: protocol_string_to_u8(protocol_str),
+    };
+
+    let dirty_priority = split_line.get(last_pos-4).unwrap_or(&"Unknown protocol");
+    let clean_priority = dirty_priority.trim_matches(']');
+
+    return Alert {
+        five_tuple,
+        signature: clean_signature.to_string(),
+        priority: clean_priority.to_string(),
+    };
+}
+
+
+pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Object) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "alerted_flows") {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watcher = RecommendedWatcher::new(
+            move |result| {
+                tx.send(result).expect("Failed to send event");
+            },
+            Config::default(),
+        )?;
+        
+        let path_str = format!("{}/{}", suricata_folder, "fast.log");
+        let path = Path::new(path_str.as_str());
+        watcher.watch(&path, RecursiveMode::Recursive)?;
+
+        println!("Watching {:?} for changes...", path);
+
+        let mut alerted_flows_map = HashMap::<FiveTuple, HashSet<String>>::new();
+
+        let mut lines_to_skip = 0;
+        for result in rx {
+            if let Ok(event) = result {
+                if event.kind.is_modify() {
+                if let Ok(file) = File::open(&path_str) { 
+                        let file = BufReader::new(file);
+                        let mut lines_read = 0;
+                        file.lines().skip(lines_to_skip).filter_map(|line| line.ok()).for_each(|line| {
+                            let alert = process_alert(&line);
+                            if alerted_flows_map.contains_key(&alert.five_tuple) {
+                                if !alerted_flows_map.get(&alert.five_tuple).unwrap().contains(&alert.signature) {
+                                    alerted_flows_map.get_mut(&alert.five_tuple).unwrap().insert(alert.signature.clone());
+                                    // write to map
+                                }
+                            } else {
+                                let mut signatures = HashSet::new();
+                                signatures.insert(alert.signature.clone());
+                                alerted_flows_map.insert(alert.five_tuple.clone(), signatures);
+                            }
+                           
+                            println!("Alert: {:?}", alert);
+
+                            lines_read += 1;
+                        });
+                        lines_to_skip += lines_read;
+                    }
+                }
+            } else {
+                eprintln!("Failed to open {}", path_str);
+            }   
+        }
+        Ok(())
+    } else {
+        Err("Failed to find BPF map `alerted_flows`. Alerts are not used to change sampling behaviour".into())
+    }
 }
