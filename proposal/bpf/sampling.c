@@ -10,8 +10,10 @@
 
 #define FLOW_WINDOW_SIZE_NS 10000000000 /* 10 seconds in nanoseconds */
 #define FLOW_ENTRIES 2100000
+#define ALERT_FLOWS_ENTRIES 100000
+#define FLOW_LENGTH_THRESHOLD 500
 
-const __u64 SCALE = 1000; 
+const __u64 SCALE = 100000; 
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -31,6 +33,7 @@ typedef struct __attribute__((__packed__)){
 typedef struct __attribute__((__packed__)) {
     __u64 packets;
     __u64 last_seen;
+    __u32 start;
 } flow_info;
 
 struct {
@@ -45,8 +48,15 @@ struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
     __type(value, __u8);
-    __uint(max_entries, FLOW_ENTRIES); 
+    __uint(max_entries, ALERT_FLOWS_ENTRIES); 
 } alerted_flows SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u32);
+    __uint(max_entries, 1);
+} sampling_modifier SEC(".maps");
 
 
 SEC("xdp")
@@ -114,10 +124,9 @@ int sampling(struct xdp_md *ctx) {
 
     flow_key.sport = sport;
     flow_key.dport = dport;
-
+    
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     if (flow){
-        /* Age flow, start again couting flow */
         if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
             flow->packets = 0;
         }
@@ -125,17 +134,32 @@ int sampling(struct xdp_md *ctx) {
         flow->packets++;
         flow->last_seen = curr_time;
 
-        __u8 *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
-        __u64 sample = (SCALE*(flow->packets*flow->packets)) / (__u64)100000;
-        if (sample > SCALE) {
-            sample = SCALE;
-        }
+         __u32 *modifier = bpf_map_lookup_elem(&sampling_modifier, &key);
+        __u32 multiplier = modifier ? *modifier : 0;
+        if (multiplier > 0){
+            __u8 *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
+            if (alerted && *alerted) {
+                flow->start = flow->packets;
+                *alerted = 0;
+                bpf_printk("Alerted Flow at %u, current is %u with flow key ip src: %d.%d.%d.%d, sport: %d\n", flow->start, flow->packets,
+                    flow_key.saddr[0], flow_key.saddr[1], flow_key.saddr[2], flow_key.saddr[3], flow_key.sport);            
+            }
 
-        if (bpf_get_prandom_u32() % SCALE < sample) {
-            return XDP_DROP;
+           
+            __u64 sample = (SCALE*(flow->packets - flow->start)*(flow->packets - flow->start)) / ((__u64)FLOW_LENGTH_THRESHOLD*multiplier);
+             if (flow_key.saddr[0] == 10 && flow_key.saddr[1] == 234 && flow_key.saddr[2] == 234 && flow_key.saddr[3] == 234 && flow_key.sport == 49669) {
+                bpf_printk("Flow packets: %d, start: %d, multiplier: %d, sampled %llu\n", flow->packets, flow->start, multiplier, sample);
+            }
+            if (sample > SCALE) {
+                sample = SCALE;
+            }
+            
+            if (bpf_get_prandom_u32() % SCALE < sample) {
+                return XDP_DROP;
+            }
         }
     }else{
-        flow_info new_flow = {.packets = 1, .last_seen = curr_time};
+        flow_info new_flow = {.packets = 1, .last_seen = curr_time, .start = 0};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
     }
 

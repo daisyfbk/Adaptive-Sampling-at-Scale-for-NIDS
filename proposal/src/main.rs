@@ -1,16 +1,14 @@
-use std::cmp::max;
-use std::collections::BTreeSet;
+use std::cmp::{min,max};
 use std::fs;
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 
 use libbpf_rs::MapCore;
 use libbpf_rs::Xdp;
 use libbpf_rs::XdpFlags;
 
-use libbpf_rs::libbpf_sys::bpf_object;
 use libc::{if_nametoindex};
 
 use clap::Parser;
@@ -117,78 +115,75 @@ fn main() {
     })
     .expect("Error setting Ctrl-C handler");
 
-    let s = System::new_with_specifics(
-        sysinfo::RefreshKind::nothing().with_cpu(sysinfo::CpuRefreshKind::everything()),
-    );
-    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
-    let action = Arc::new(std::sync::Mutex::new(SamplingMetric::Nothing));
-    let action_cl = action.clone();
-
-    let k_changed = Arc::new(AtomicBool::new(false));
-    let k_changed_cl = k_changed.clone();
-
-    let suricata_folder_clone = args.suricata_folder.clone();
-
-    let _monitor_metrics = thread::spawn(move || {
-        let mut sys = s;
-        let mut prev_packets = 0u64;
-        let mut prev_drops = 0u64;
-        let mut drops_percent;
-        loop {
-            let cpu_usages = monitor_cpus(&mut sys, args.cores_start, args.cores_end);
-            let avg = if cpu_usages.is_empty() {
-                0.0
-            } else {
-                cpu_usages.iter().sum::<f32>() / cpu_usages.len() as f32
-            };
-
-            let monitoring_output = monitor_dropped_pkts_suricata(&suricata_folder_clone, prev_packets, prev_drops);
-            (prev_packets, prev_drops, drops_percent) = if let Some((prev_packets, prev_drops, drops_percent)) = monitoring_output {
-                (prev_packets, prev_drops, drops_percent)
-            } else {
-                (prev_packets, prev_drops, 0)
-            };
-
-            let cpu_usage_decision = if avg > INCREASE_CPU_USAGE_THRESHOLD {
-                SamplingMetric::CpuUsageIncrease
-            } else if avg < DECREASE_CPU_USAGE_THRESHOLD {
-                SamplingMetric::CpuUsageDecrease
-            } else {
-                SamplingMetric::Nothing
-            };
-
-            let dropped_pkts_decision = if drops_percent > DROPPED_PACKETS_THRESHOLD {
-                SamplingMetric::DroppedPacketsIncrease
-            } else if drops_percent == 0 {
-                SamplingMetric::DroppedPacketsDecrease
-            } else {
-                SamplingMetric::Nothing
-            };
-
-            let decision = max(cpu_usage_decision, dropped_pkts_decision);
-            println!(
-                "(Metric) Timestamp {} - Average CPU usage across monitored cores: {:.2}%. Drops percentage from Suricata: {}%., decision: {:?}",
-                chrono::Utc::now().timestamp_millis(), avg, drops_percent, decision
-            );
-
-            *action_cl.lock().unwrap() = decision;
-            k_changed_cl.store(true, Ordering::SeqCst);
-            thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL));
-        }
-    });
-
+    let suricata_folder_clone = &args.suricata_folder.clone();
     let bpf_object_cl = bpf_object.clone();
     let _monitor_alerts = thread::spawn(move || {
         if let Err(e) = monitor_suricata_alerts(&args.suricata_folder, &bpf_object_cl) {
             eprintln!("Error monitoring Suricata alerts: {:?}", e);
         }
     });
+    
+
+    let mut sys = System::new_with_specifics(
+        sysinfo::RefreshKind::nothing().with_cpu(sysinfo::CpuRefreshKind::everything()),
+    );
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+
+    let mut prev_packets: u64 = 0;
+    let mut prev_drops: u64 = 0;
+    let mut drops_percent: f64;
+    let mut k = 0;
+
     println!("Running XDP program. Press CTRL-C to gracefully stop it");
-
-
-    /* Loop until CTRL-C  */
     while running.load(Ordering::SeqCst) {
+        let cpu_usages = monitor_cpus(&mut sys, args.cores_start, args.cores_end);
+        let avg = if cpu_usages.is_empty() {
+            0.0
+        } else {
+            cpu_usages.iter().sum::<f32>() / cpu_usages.len() as f32
+        };
+
+        let monitoring_output = monitor_dropped_pkts_suricata(&suricata_folder_clone, prev_packets, prev_drops);
+        (prev_packets, prev_drops, drops_percent) = if let Some((prev_packets, prev_drops, drops_percent)) = monitoring_output {
+            (prev_packets, prev_drops, drops_percent)
+        } else {
+            (prev_packets, prev_drops, 0.0)
+        };
+
+        let cpu_usage_decision = if avg > INCREASE_CPU_USAGE_THRESHOLD {
+            SamplingMultiplier::CpuUsageIncrease
+        } else if avg < DECREASE_CPU_USAGE_THRESHOLD {
+            SamplingMultiplier::CpuUsageDecrease
+        } else {
+            SamplingMultiplier::Nothing
+        };
+
+        let dropped_pkts_decision = if drops_percent > DROPPED_PACKETS_THRESHOLD {
+            SamplingMultiplier::DroppedPacketsIncrease
+        } else {
+            SamplingMultiplier::Nothing
+        };
+
+        let decision = max(cpu_usage_decision, dropped_pkts_decision);
+        k = match decision {
+            SamplingMultiplier::Nothing => min(MAX_K, k + K_STEP), /* Reduce sampling */
+            SamplingMultiplier::CpuUsageDecrease => min(MAX_K, k + K_STEP), /* Reduce sampling */
+            SamplingMultiplier::CpuUsageIncrease => {if k == 0 { k = MAX_K; } max(MIN_K, k.saturating_sub(K_STEP))}, /* Increase sampling */
+            SamplingMultiplier::DroppedPacketsIncrease => MIN_K, /* Max sampling */
+        };
+        println!(
+            "(Metric) Timestamp {} - Average CPU usage across monitored cores: {:.2}%. Drops percentage from Suricata: {}%., decision: {:?}, k: {}",
+            chrono::Utc::now().timestamp_millis(), avg, drops_percent, decision, k
+        );
+
+        if let Some(map) = bpf_object.maps().find(|x| x.name() == "sampling_modifier") {
+            let mut config = Vec::new();
+            config.extend_from_slice(&k.to_le_bytes());
+            map.update(&0u32.to_le_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
+        } 
+
+        thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL));
        
     }
 

@@ -9,3 +9,4 @@ sudo pkill -f 'iperf3'
 sudo kill -9 $(ps aux | grep t-rex | grep -v grep | awk '{print $2}')
 
 sudo pkill -f 'tcpreplay'
+sudo pkill -f 'trace_pipe'

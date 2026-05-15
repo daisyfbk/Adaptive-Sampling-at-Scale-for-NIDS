@@ -8,7 +8,7 @@ use libbpf_rs::MapCore;
 
 use notify::{RecommendedWatcher, Watcher, RecursiveMode, Config};
 
-pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, u64)> {
+pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, f64)> {
     let stats_file = format!("{}/stats.log", suricata_folder);
     if let Ok(file) = File::open(&stats_file) {
         let mut new_packets: u64 = 0;
@@ -44,11 +44,12 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u
         let delta_packets = new_packets - prev_packet_count;
         let delta_drops = new_drops - prev_drop_count;
         if prev_packet_count > 0u64 {
-            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100*prev_drop_count)/prev_packet_count);
+            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100.0*prev_drop_count as f64)/prev_packet_count as f64);
         }
 
-        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, (100*delta_drops)/delta_packets);
-        return Some((new_packets, new_drops, (100*delta_drops)/delta_packets));
+        let drops_percent = (100.0*delta_drops as f64)/delta_packets as f64;
+        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, drops_percent);
+        return Some((new_packets, new_drops, drops_percent));
     } else {
         eprintln!("Failed to open {}", stats_file);
     }
@@ -77,6 +78,18 @@ struct FiveTuple {
     src_port: u16,
     dst_port: u16,
     protocol: u8,
+}
+
+impl FiveTuple {
+    fn to_bytes(&self) -> [u8; 37] {
+        let mut bytes = [0u8; 37];
+        bytes[0..16].copy_from_slice(&self.src_ip);
+        bytes[16..32].copy_from_slice(&self.dst_ip);
+        bytes[32..34].copy_from_slice(&self.src_port.to_le_bytes());
+        bytes[34..36].copy_from_slice(&self.dst_port.to_le_bytes());
+        bytes[36] = self.protocol;
+        bytes
+    }
 }
 
 #[derive(Debug)]
@@ -160,7 +173,6 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
         println!("Watching {:?} for changes...", path);
 
         let mut alerted_flows_map = HashMap::<FiveTuple, HashSet<String>>::new();
-
         let mut lines_to_skip = 0;
         for result in rx {
             if let Ok(event) = result {
@@ -173,16 +185,22 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
                             if alerted_flows_map.contains_key(&alert.five_tuple) {
                                 if !alerted_flows_map.get(&alert.five_tuple).unwrap().contains(&alert.signature) {
                                     alerted_flows_map.get_mut(&alert.five_tuple).unwrap().insert(alert.signature.clone());
-                                    // write to map
+
+                                    let mut config = Vec::new();
+                                    config.extend_from_slice(&1u8.to_le_bytes());
+                                    map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
+
+                                    println!("Old flow new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);
                                 }
                             } else {
-                                let mut signatures = HashSet::new();
-                                signatures.insert(alert.signature.clone());
-                                alerted_flows_map.insert(alert.five_tuple.clone(), signatures);
+                                alerted_flows_map.insert(alert.five_tuple.clone(), HashSet::from([alert.signature.clone()]));
+                                let mut config = Vec::new();
+                                config.extend_from_slice(&1u8.to_le_bytes());
+                                map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
+
+                                println!("New flow with new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);
                             }
                            
-                            println!("Alert: {:?}", alert);
-
                             lines_read += 1;
                         });
                         lines_to_skip += lines_read;
