@@ -251,6 +251,7 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
     # Check alerts not in baseline strategy   
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
+    proposal_missed_alerts = set()
     if baseline_alerts:
         for cores in sorted(parsed_results.keys()):
             if cores != "baseline":
@@ -260,6 +261,9 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
                 
                     print("Cores Num: ", cores ,"Strategy:", strategy)
                     print("Correct Alerts to Baseline:", len(non_baseline_alerts & baseline_alerts), " Missed Alerts:", len(baseline_alerts - non_baseline_alerts), "Additional Alerts:", len(non_baseline_alerts - baseline_alerts))
+                    if "proposal" in strategy:
+                        proposal_missed_alerts = baseline_alerts - non_baseline_alerts
+                       
                     print("Correct Signatures to Baseline:", len(non_baseline_signatures & baseline_signatures), " Missed Signatures:", len(baseline_signatures - non_baseline_signatures))
                     print("MISSED SIGNATURES:", baseline_signatures - non_baseline_signatures)
                     # print("Flows from PCAP in baseline but not in experiment:", len(parsed_results["baseline"]["flows"] - parsed_results[cores][strategy][0]["flows"]))
@@ -276,7 +280,7 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
                     print(f" Percentage of packets processed by Suricata: {percentage_packets_processed:.2f}%")
                     print("--" * 30)
 
-    return parsed_results
+    return parsed_results, proposal_missed_alerts
 
 
 
@@ -391,8 +395,8 @@ def get_strategies_and_names(parsed_results, cores):
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
             3 if "queue_packet_sample_200" in s else
-            4 if "flow_packet_sample_100_60" in s else 
-            5 if "flow_packet_sample_1000_60" in s else 
+            4 if "flow_packet_sample_50_15" in s else 
+            5 if "flow_packet_sample_50_60" in s else 
             6 if "proposal" in s else 7
         )
     )
@@ -413,7 +417,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
         
-    return strategies[:11], strategies_names[:11]
+    return strategies[:8], strategies_names[:8]
 
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []
@@ -693,6 +697,7 @@ def main():
     if not os.path.exists(args.output_folder):
         os.makedirs(args.output_folder, exist_ok=True)
 
+    proposal_missed_alerts = None
     intermediate_file = os.path.join(args.output_folder, "parsed_results.json")
     if os.path.exists(intermediate_file) and args.refresh == "no":
         print("Reading parsed results from intermediate file...")
@@ -706,7 +711,7 @@ def main():
         for folder_path in folders_to_skip_paths:
             print(f"  - {folder_path}")
 
-        parsed_results = parse_folders(
+        parsed_results, proposal_missed_alerts = parse_folders(
             args.input_folder,
             parsed_results=parsed_results,
             folders_to_skip=folders_to_skip_by_core,
@@ -715,13 +720,18 @@ def main():
         save_to_intermediate_file(parsed_results, args.output_folder)
     else:
         print("Parsing folders and saving results to intermediate file...")
-        parsed_results = parse_folders(args.input_folder)
+        parsed_results, proposal_missed_alerts = parse_folders(args.input_folder)
         save_to_intermediate_file(parsed_results, args.output_folder)
 
     plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
     plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
     plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder)
+
+    if proposal_missed_alerts:
+        with open(os.path.join(args.output_folder, "proposal_missed_alerts.txt"), 'w') as f:
+            for alert in sorted(proposal_missed_alerts):
+                f.write(alert + "\n")
 
 
 if __name__ == '__main__':

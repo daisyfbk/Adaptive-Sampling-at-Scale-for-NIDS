@@ -52,18 +52,17 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_AGH.txt 30" "2000000_MAWI.txt 40") #  "2000000_BRAS.txt 10"  "2000000_BRAS.txt 10" 
+flows_file_configs=("2000000_AGH.txt 35" "2000000_BRAS.txt 10" "2000000_MAWI.txt 50") #  "2000000_BRAS.txt 10"   "2000000_MAWI.txt 40" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60" "30" "15" "5") 
+flow_packet_sample_t=("60" "15") # "30" "5"
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
-flow_packet_sample_configs=("10 60")
 queue_packet_sample_configs=("20" "2")
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
@@ -79,6 +78,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
+            # && $sampling_mode != *"proposal"*
             if [[ $sampling_mode != *"proposal"* ]]; then
                 continue
             fi
@@ -143,7 +143,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sampling_pid=$!
                     fi
 
-                    sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
+                    # sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
@@ -158,7 +158,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     echo "Sending Traffic with TCPReplay..."
                     ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
-                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tcpreplay_cores $tx_interface 20 ~/trex_code/out/" &
+                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tx_interface 20 50 ~/trex_code/out/" &
                     tcpreplay_pid=$!
 
                     # --- Mode-specific traffic generation and monitoring ---
@@ -210,7 +210,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
 
-                    sudo pkill -f 'trace_pipe'
+                    # sudo pkill -f 'trace_pipe'
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
@@ -218,4 +218,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
             done    
         done
     done
+
+    if [[ "$mode" == "no_background" ]]; then
+        break
+    fi
 done

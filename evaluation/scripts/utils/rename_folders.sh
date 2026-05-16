@@ -3,6 +3,7 @@ if [[ $# -ne 3 ]]; then
     exit 1
 fi
 
+folder_to_run=$1
 cd $folder_to_run
 
 echo "Renaming folders in $folder_to_run from $2 to $3"

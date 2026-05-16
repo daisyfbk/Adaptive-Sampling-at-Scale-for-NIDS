@@ -172,7 +172,7 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
 
         println!("Watching {:?} for changes...", path);
 
-        let mut alerted_flows_map = HashMap::<FiveTuple, HashSet<String>>::new();
+        let mut alerted_flows_map = HashMap::<FiveTuple, (HashSet<String>, u8)>::new();
         let mut lines_to_skip = 0;
         for result in rx {
             if let Ok(event) = result {
@@ -183,19 +183,21 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
                         file.lines().skip(lines_to_skip).filter_map(|line| line.ok()).for_each(|line| {
                             let alert = process_alert(&line);
                             if alerted_flows_map.contains_key(&alert.five_tuple) {
-                                if !alerted_flows_map.get(&alert.five_tuple).unwrap().contains(&alert.signature) {
-                                    alerted_flows_map.get_mut(&alert.five_tuple).unwrap().insert(alert.signature.clone());
+                                if !alerted_flows_map.get(&alert.five_tuple).unwrap().0.contains(&alert.signature) {
+                                    alerted_flows_map.get_mut(&alert.five_tuple).unwrap().0.insert(alert.signature.clone());
+                                    alerted_flows_map.get_mut(&alert.five_tuple).unwrap().1 += 1;
 
                                     let mut config = Vec::new();
-                                    config.extend_from_slice(&1u8.to_le_bytes());
+                                    config.extend_from_slice(&alerted_flows_map.get_mut(&alert.five_tuple).unwrap().1.to_le_bytes());
                                     map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
 
                                     println!("Old flow new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);
                                 }
                             } else {
-                                alerted_flows_map.insert(alert.five_tuple.clone(), HashSet::from([alert.signature.clone()]));
+                                let increase: u8 = 2;
+                                alerted_flows_map.insert(alert.five_tuple.clone(), (HashSet::from([alert.signature.clone()]), increase));
                                 let mut config = Vec::new();
-                                config.extend_from_slice(&1u8.to_le_bytes());
+                                config.extend_from_slice(&increase.to_le_bytes());
                                 map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
 
                                 println!("New flow with new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);

@@ -6,7 +6,7 @@ pub const DECREASE_CPU_USAGE_THRESHOLD: f32 = 20.0; // CPU usage percentage thre
 pub const DROPPED_PACKETS_THRESHOLD: f64 = 1.0; // Percent of dropped packets from Suricata to trigger sampling adjustments
 
 pub const MIN_K : u32 = 1;
-pub const MAX_K : u32 = 50;
+pub const MAX_K : u32 = 300;
 pub const K_STEP: u32 = 10;
 
 #[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Debug)]
