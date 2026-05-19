@@ -52,7 +52,7 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("2000000_AGH.txt 35" "2000000_BRAS.txt 10" "2000000_MAWI.txt 50") #  "2000000_BRAS.txt 10"   "2000000_MAWI.txt 40" 
+flows_file_configs=("4000000_BRAS.txt 10" "4000000_AGH.txt 35" "4000000_MAWI.txt 50") #  "2000000_AGH.txt 35"    "2000000_MAWI.txt 50" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -79,7 +79,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             # && $sampling_mode != *"proposal"*
-            if [[ $sampling_mode != *"proposal"* ]]; then
+            if [[ $sampling_mode != *"flow"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode

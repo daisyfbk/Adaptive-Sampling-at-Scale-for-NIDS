@@ -26,22 +26,14 @@ use crate::utils::monitoring::*;
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Args {
-    #[arg(
-        short,
-        long,
-        required = true,
-        help = "Network interface to attach the XDP program to"
-    )]
+    #[arg(short, long, required = true, help = "Network interface to attach the XDP program to")]
     interface: String,
     #[arg(short, long, required = true, help = "Suricata folder to monitor")]
     suricata_folder: String,
-    #[arg(
-        short,
-        long,
-        required = true,
-        help = "Suricata cores range (e.g., 16-32 or 16,32)"
-    )]
+    #[arg(short, long, required = true, help = "Suricata cores range (e.g., 16-32 or 16,32)")]
     cores_range: String,
+    #[arg(short, long, required = false, default_value = "hashmap", help = "Sampling type: hashmap or countmin")]
+    monitoring_type: Option<String>,
 }
 
 struct ParsedArgs {
@@ -49,6 +41,7 @@ struct ParsedArgs {
     suricata_folder: String,
     cores_start: u8,
     cores_end: u8,
+    program: String,
 }
 
 fn process_args() -> ParsedArgs {
@@ -77,13 +70,14 @@ fn process_args() -> ParsedArgs {
         suricata_folder: args.suricata_folder,
         cores_start: start_core,
         cores_end: end_core,
+        program: args.monitoring_type.unwrap_or_else(|| "hashmap".to_string()),
     };
 }
 
 fn main() {
     let args = process_args();
 
-    let ebpf_file_path = format!("{}/bpf/{}.c", env!("CARGO_MANIFEST_DIR"), "sampling");
+    let ebpf_file_path = format!("{}/bpf/{}_monitor.c", env!("CARGO_MANIFEST_DIR"), args.program);
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let bpf_object = Arc::new(
         libbpf_rs::ObjectBuilder::default()
@@ -183,8 +177,7 @@ fn main() {
             map.update(&0u32.to_le_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
         } 
 
-        thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL));
-       
+        thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL)); 
     }
 
     let mut total_packets: u32 = 0;
