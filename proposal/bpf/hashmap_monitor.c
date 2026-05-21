@@ -10,7 +10,7 @@
 #include "utils/five_tuple.h"
 
 #define FLOW_WINDOW_SIZE_NS 15000000000 /* 15 seconds in nanoseconds */
-#define FLOW_ENTRIES 4100000
+#define FLOW_ENTRIES 410000
 #define ALERT_FLOWS_ENTRIES 100000
 
 const __u64 SCALE = 1000000; 
@@ -148,7 +148,7 @@ int sampling(struct xdp_md *ctx) {
         }
 
         __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
-        if (packets_to_sample && *packets_to_sample > 0 && flow->packets >= *packets_to_sample){
+        if (packets_to_sample && *packets_to_sample > 0 && flow->packets > *packets_to_sample){
             __u64 *dropped = bpf_map_lookup_elem(&total_packets_dropped, &key);
             if (dropped){
                 __sync_fetch_and_add(dropped, 1);

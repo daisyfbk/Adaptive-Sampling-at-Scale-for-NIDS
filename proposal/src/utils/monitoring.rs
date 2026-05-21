@@ -94,12 +94,6 @@ impl FiveTuple {
     }
 }
 
-#[derive(Debug)]
-struct Alert{
-    five_tuple: FiveTuple,
-    signature: String,
-    priority: String,
-}
 
 fn parse_ip_address(ip_str: &str) -> [u8; 16] {
     let mut ip_bytes = [0u8; 16];
@@ -125,13 +119,13 @@ fn protocol_string_to_u8(protocol: &str) -> u8 {
     }
 }
 
-fn process_alert(line: &str) -> Result<Alert, Box<dyn std::error::Error>> {
+fn get_alerts_five_tuple(line: &str) -> Result<FiveTuple, Box<dyn std::error::Error>> {
     let split_line: Vec<&str> = line.split(' ').collect(); 
     let last_pos = split_line.len() - 1;
-
-    let dirty_signature = split_line.get(3).unwrap_or(&"Unknown signature");
-    let clean_signature = dirty_signature.trim_matches(&['[', ']'][..]);
-
+    if split_line.len() < 5 {
+        return Err("Alert line does not contain enough fields".into());
+    }
+    
     let mut dest_ap = split_line.get(last_pos).unwrap_or(&"Unknown destination").split(':');
     let mut src_ap = split_line.get(last_pos-2).unwrap_or(&"Unknown destination").split(':');
 
@@ -147,34 +141,27 @@ fn process_alert(line: &str) -> Result<Alert, Box<dyn std::error::Error>> {
         protocol: protocol_string_to_u8(protocol_str),
     };
 
-    let dirty_priority = split_line.get(last_pos-4).unwrap_or(&"Unknown protocol");
-    let clean_priority = dirty_priority.trim_matches(']');
-
-    return Ok(Alert {
-        five_tuple,
-        signature: clean_signature.to_string(),
-        priority: clean_priority.to_string(),
-    });
+    return Ok(five_tuple);
 }
 
-fn update_map(map: &MapImpl, alert: &Alert, local_alerted_flows: &mut HashSet<FiveTuple>) {
+fn update_map(map: &MapImpl, alert_five_tuple: &FiveTuple, local_alerted_flows: &mut HashSet<FiveTuple>) {
     let mut flow_start = 0;
-    if let Ok(Some(entry)) = map.lookup(&alert.five_tuple.to_bytes(), libbpf_rs::MapFlags::ANY) {
+    if let Ok(Some(entry)) = map.lookup(&alert_five_tuple.to_bytes(), libbpf_rs::MapFlags::ANY) {
         flow_start = u64::from_le_bytes(entry[1..9].try_into().unwrap());
     } else {
-        if local_alerted_flows.contains(&alert.five_tuple){
-            local_alerted_flows.remove(&alert.five_tuple);
+        if local_alerted_flows.contains(&alert_five_tuple){
+            local_alerted_flows.remove(&alert_five_tuple);
         }
     }
 
-    if !local_alerted_flows.contains(&alert.five_tuple) {
-        local_alerted_flows.insert(alert.five_tuple.clone());
+    if !local_alerted_flows.contains(&alert_five_tuple) {
+        local_alerted_flows.insert(alert_five_tuple.clone());
     }
 
     let mut config = Vec::new();
     config.extend_from_slice(&1u8.to_le_bytes());
     config.extend_from_slice(&flow_start.to_le_bytes());
-    map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
+    map.update(&alert_five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
 }
 
 pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Object) -> Result<(), Box<dyn std::error::Error>> {
@@ -202,8 +189,8 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
                         let file = BufReader::new(file);
                         let mut lines_read = 0;
                         file.lines().skip(lines_to_skip).filter_map(|line| line.ok()).for_each(|line| {
-                            if let Ok(alert) = process_alert(&line) {
-                                update_map(&map, &alert, &mut local_alerted_flows);
+                            if let Ok(alert_five_tuple) = get_alerts_five_tuple(&line) {
+                                update_map(&map, &alert_five_tuple, &mut local_alerted_flows);
                             }else{
                                 eprintln!("Failed to parse alert line: {}", line);
                             }

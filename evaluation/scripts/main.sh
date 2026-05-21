@@ -52,7 +52,7 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_MAWI.txt 50" "4000000_BRAS.txt 10"  "4000000_AGH.txt 35")  # "4000000_MAWI.txt 50" "4000000_BRAS.txt 10" 
+flows_file_configs=("4000000_AGH.txt 35"  "4000000_BRAS.txt 10" "4000000_MAWI.txt 45")  #  "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -78,7 +78,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"proposal"* ]]; then
+            if [[ $sampling_mode != *"proposal"* && $sampling_mode != *"flow"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -89,7 +89,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("hashmap") #  "countmin"
+                sampling_configs=("hashmap" "countmin") #  ""hashmap" "
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -139,7 +139,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     elif [[ $sampling_mode == *"proposal"* ]]; then
                         echo $proposal_folder
                         cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -m $sample_config  > "$output_folder_final"/proposal.log 2>&1 &
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -m $sample_config > "$output_folder_final"/proposal.log 2>&1 &
                         sampling_pid=$!
                     fi
 

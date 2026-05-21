@@ -18,7 +18,7 @@
 #define ALERT_FLOWS_ENTRIES 100000
 
 #define N_HASHES 5
-#define COUNTMIN_SIZE 820000
+#define COUNTMIN_SIZE 82000
 
 const __u64 SCALE = 1000000; 
 
@@ -28,6 +28,13 @@ struct {
     __type(value, __u64);
     __uint(max_entries, 1);
 } total_packet_count SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u64);
+    __uint(max_entries, 1);
+} total_packets_dropped SEC(".maps");
 
 /* Count-Min structs and functions */
 typedef struct __attribute__((__packed__)) {
@@ -65,37 +72,6 @@ static __u32 hash_flow_key(five_tuple *flow_key, __u32 hash_index) {
     }
 
     return 0;
-}
-
-static __u64 countmin_add_and_get(five_tuple *key){
-    __u32 countmin_key = 0;
-    countmin_array *array = bpf_map_lookup_elem(&countmin, &countmin_key);
-    if (!array) return 0;
-
-    __u64 min_count = UINT_MAX;
-    __u64 now = bpf_ktime_get_ns();
-    __u32 i = 0;
-    bpf_repeat(N_HASHES) {
-        __u32 position = (hash_flow_key(key, i) % COUNTMIN_SIZE) + (i * COUNTMIN_SIZE);
-        if (position >= N_HASHES*COUNTMIN_SIZE) continue;
-
-        if (now >= array->values[position].last_seen) {
-            if (now - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
-                array->values[position].packets = 0;
-            }
-            array->values[position].last_seen = now;
-        }
-
-        __sync_fetch_and_add(&array->values[position].packets, 1);
-
-        if (array->values[position].packets < min_count) {
-            min_count = array->values[position].packets;
-        }
-
-        i++;
-        if (i >= N_HASHES) break;
-    }
-    return min_count;
 }
 
 
@@ -184,19 +160,53 @@ int sampling(struct xdp_md *ctx) {
 
     flow_key.sport = sport;
     flow_key.dport = dport;
-    
-    __u64 min_count = countmin_add_and_get(&flow_key);
-    if (min_count){
-        alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
-        if (alerted) {
-            return XDP_PASS;
+
+    __u64 min_count = UINT_MAX;
+    __u32 countmin_key = 0;
+    countmin_array *array = bpf_map_lookup_elem(&countmin, &countmin_key);
+    if (!array) return XDP_PASS;
+
+    __u64 now = bpf_ktime_get_ns();
+    __u32 i = 0;
+    __u8 remove_alert_entry = 0;
+    bpf_repeat(N_HASHES) {
+        __u32 position = (hash_flow_key(&flow_key, i) % COUNTMIN_SIZE) + (i * COUNTMIN_SIZE);
+        if (position >= N_HASHES*COUNTMIN_SIZE) continue;
+
+        if (now >= array->values[position].last_seen) {
+            if (now - array->values[position].last_seen > FLOW_WINDOW_SIZE_NS) {
+                array->values[position].packets = 0;
+                remove_alert_entry = 1;
+            }
+            array->values[position].last_seen = now;
         }
 
-        __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
-        if (packets_to_sample && *packets_to_sample > 0 && min_count >= *packets_to_sample){
-            return XDP_DROP;
+        __sync_fetch_and_add(&array->values[position].packets, 1);
+
+        if (array->values[position].packets < min_count) {
+            min_count = array->values[position].packets;
         }
-   
+
+        i++;
+        if (i >= N_HASHES) break;
+    }
+
+    alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
+    if (alerted){
+        if (remove_alert_entry) {
+            bpf_map_delete_elem(&alerted_flows, &flow_key);
+        }else{
+            return XDP_PASS;
+        }
+    }
+      
+    __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
+    if (packets_to_sample && *packets_to_sample > 0 && min_count > *packets_to_sample){
+        __u64 *dropped = bpf_map_lookup_elem(&total_packets_dropped, &key);
+        if (dropped){
+            __sync_fetch_and_add(dropped, 1);
+        }
+        return XDP_DROP;
     }
 
     return XDP_PASS;

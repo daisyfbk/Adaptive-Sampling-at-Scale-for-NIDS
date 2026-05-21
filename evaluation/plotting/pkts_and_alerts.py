@@ -53,6 +53,7 @@ def parse_stats_log(path, name="stats.log"):
 
 def parse_eve_json(path, name="eve.json"):
     eve_file = os.path.join(path, name)
+
     alerts_already_seen = {}
     unique_alerts = set()
     unique_signatures = set()
@@ -68,7 +69,6 @@ def parse_eve_json(path, name="eve.json"):
                     flows.add(reversed_flow_five_tuple)
                 elif parsed_line.get("event_type") == "alert":
                     flow_five_tuple = f"{parsed_line.get('src_ip', '')}:{parsed_line.get('src_port', '')} -> {parsed_line.get('dest_ip', '')}:{parsed_line.get('dest_port', '')} ({parsed_line.get('proto', '')})"
-
                     if flow_five_tuple not in alerts_already_seen:
                         alerts_already_seen[flow_five_tuple] = {}
 
@@ -83,7 +83,7 @@ def parse_eve_json(path, name="eve.json"):
                     if signature_key not in unique_signatures:
                         unique_signatures.add(signature_key)
 
-    return flows, unique_alerts, unique_signatures
+    return flows, alerts_already_seen, unique_alerts, unique_signatures
 
 def parse_rx_log(path, name="throughput.log"):
     rx_log_path = os.path.join(path, name)
@@ -173,13 +173,14 @@ def process_baseline(input_folder, parsed_results):
         
         packets, alerts = parse_suricata_log(baseline_folder)
         total_packets, drops = parse_stats_log(baseline_folder)
-        flows, unique_alerts, unique_signatures = parse_eve_json(baseline_folder)
+        flows, alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(baseline_folder)
 
         result_loop = {
             "strategy": strategy,
             "packets": total_packets,
             # "flows": flows,
             "alerts_count": alerts,
+            "alerts": alerts_already_seen,
             "unique_signatures": unique_signatures,
             "unique_alerts": unique_alerts
         }
@@ -210,7 +211,7 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                 rx_packets = parse_rx_log(final_folder_path)
                 packets, alerts = parse_suricata_log(final_folder_path)
                 packets_rx_by_suricata, drops = parse_stats_log(final_folder_path)
-                flows, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
+                flows, alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
                 if "no_sampling" not in strategy:
                     rx_packets = parse_xdp_log(final_folder_path, name="sampling.log" if not "proposal" in strategy else "proposal.log")
 
@@ -225,6 +226,7 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                     "drops": drops,
                     # "flows": flows,
                     "alerts_count": alerts,
+                    "alerts": alerts_already_seen,
                     "unique_signatures": unique_signatures,
                     "unique_alerts": unique_alerts,
                     "cpu_usage": cpu_usage_list
@@ -394,9 +396,11 @@ def get_strategies_and_names(parsed_results, cores):
             0 if s == "no_sampling" else
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
-            3 if "queue_packet_sample_200" in s else
-            4 if "flow_packet" in s else 
-            5 if "proposal" in s else 7
+            3 if "flow_packet_sample_500" in s else
+            4 if "flow_packet_sample_10_" in s else
+            5 if "flow_packet_sample_50_60" in s else
+            6 if "flow_packet_sample_100_60" in s else
+            7 if "proposal" in s else 8
         )
     )
     strategies_names = []
@@ -416,7 +420,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
         
-    return strategies, strategies_names
+    return strategies[:10], strategies_names[:10]
 
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []
@@ -523,6 +527,84 @@ def plot_packets_processed_and_found(parsed_results, output_folder, mode="signat
             output_path = os.path.join(final_output_folder, f'packets_and_alerts_{cores}_cores.png')
 
         plt.tight_layout()
+        plt.savefig(output_path)
+        plt.close()
+
+
+
+def _original_alerts_to_baseline(baseline_alerts, strategy_alerts):
+    correct_alerts = 0
+    missed_alerts = 0
+
+    for flow, signatures in baseline_alerts.items():
+        if flow in strategy_alerts:
+            strategy_signatures = strategy_alerts[flow]
+            for signature in signatures.keys():
+                if signature in strategy_signatures:
+                    difference = signatures[signature] - strategy_signatures[signature]
+                    if difference > 0:
+                        correct_alerts += strategy_signatures[signature]
+                        missed_alerts += difference
+                    else:
+                        correct_alerts += signatures[signature]
+                else:
+                    missed_alerts += signatures[signature]
+        else:
+            for signature in signatures.keys():
+                missed_alerts += signatures[signature]
+
+    return correct_alerts, missed_alerts
+
+def plot_alerts_vs_baseline(parsed_results, output_folder):
+    baseline_alerts = parsed_results["baseline"].get("alerts", {})
+    baseline_unique_alerts = parsed_results["baseline"].get("unique_alerts", set())
+    baseline_unique_signatures = parsed_results["baseline"].get("unique_signatures", set())
+
+    for cores in sorted(parsed_results.keys()):
+        if cores == "baseline":
+            continue
+
+        strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
+        x = np.arange(len(strategies))
+
+        total_alerts_pct = []
+        unique_alerts_pct = []
+        unique_signatures_pct = []
+
+        for strategy in strategies:
+            data = parsed_results[cores][strategy][0]
+
+            correct_alerts, missed_alerts = _original_alerts_to_baseline(baseline_alerts, data.get("alerts", {}))
+            total_alerts_vs_baseline = (correct_alerts /(correct_alerts + missed_alerts)) * 100 if (correct_alerts + missed_alerts) > 0 else 0 
+            total_alerts_pct.append(total_alerts_vs_baseline)
+
+            strategy_unique_alerts = set(data.get("unique_alerts", set()))
+            correct_unique_alerts = len(strategy_unique_alerts & baseline_unique_alerts)
+            unique_alerts_vs_baseline = (correct_unique_alerts / len(baseline_unique_alerts) * 100) if baseline_unique_alerts else 0
+            unique_alerts_pct.append(unique_alerts_vs_baseline)
+
+            strategy_unique_signatures = set(data.get("unique_signatures", set()))
+            correct_unique_signatures = len(strategy_unique_signatures & baseline_unique_signatures)
+            unique_signatures_vs_baseline = (correct_unique_signatures / len(baseline_unique_signatures) * 100) if baseline_unique_signatures else 0
+            unique_signatures_pct.append(unique_signatures_vs_baseline)
+
+        fig, ax = plt.subplots(figsize=(12, 6))
+        ax.plot(x, total_alerts_pct, marker="o", linewidth=2.2, color="#e15759", label="Total Alerts (%)")
+        ax.plot(x, unique_alerts_pct, marker="s", linewidth=2.2, color="#4e79a7", label="Unique Alerts (%)")
+        ax.plot(x, unique_signatures_pct, marker="^", linewidth=2.2, color="#59a14f", label="Unique Signatures (%)")
+
+        ax.set_xlabel("Strategies")
+        ax.set_ylabel("Compared to Baseline (%)")
+        ax.set_title(f"Alert Metrics vs Baseline - Cores: {cores}")
+        ax.set_xticks(x)
+        ax.set_xticklabels(strategies_names, rotation=50, ha="center")
+        ax.grid(True, axis="y", alpha=0.3)
+        ax.legend()
+
+        plt.tight_layout()
+        final_output_folder = os.path.join(output_folder, cores+"_cores")
+        os.makedirs(final_output_folder, exist_ok=True)
+        output_path = os.path.join(final_output_folder, f"alerts_comparison_vs_baseline_{cores}_cores.png")
         plt.savefig(output_path)
         plt.close()
 
@@ -725,6 +807,7 @@ def main():
 
     plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
     plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    plot_alerts_vs_baseline(parsed_results, args.output_folder)
     plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder)
 
