@@ -52,7 +52,7 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_BRAS.txt 10" "4000000_AGH.txt 35" "4000000_MAWI.txt 50") #  "2000000_AGH.txt 35"    "2000000_MAWI.txt 50" 
+flows_file_configs=("4000000_MAWI.txt 50" "4000000_BRAS.txt 10"  "4000000_AGH.txt 35")  # "4000000_MAWI.txt 50" "4000000_BRAS.txt 10" 
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -78,8 +78,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            # && $sampling_mode != *"proposal"*
-            if [[ $sampling_mode != *"flow"* ]]; then
+            if [[ $sampling_mode != *"proposal"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -90,7 +89,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("simple") # "probabilistic" 
+                sampling_configs=("hashmap") #  "countmin"
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -138,12 +137,13 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* ]]; then
+                        echo $proposal_folder
                         cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/proposal.log 2>&1 &
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -m $sample_config  > "$output_folder_final"/proposal.log 2>&1 &
                         sampling_pid=$!
                     fi
 
-                    # sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
+                    sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
@@ -153,12 +153,15 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
                     bash monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
                     monitor_pid=$!
-                    sleep 5
 
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     echo "Sending Traffic with TCPReplay..."
+                    time_to_wait=15
+                    if [[ "$flows_file" == *"AGH"* ]]; then
+                        time_to_wait=35
+                    fi
                     ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
-                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tx_interface 20 50 ~/trex_code/out/" &
+                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tx_interface $time_to_wait 50 ~/trex_code/out/" &
                     tcpreplay_pid=$!
 
                     # --- Mode-specific traffic generation and monitoring ---
@@ -166,10 +169,10 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/flows_from_file_simple.py -f $flows_file -r $rate -d $time_to_run -l ~/trex_code/out/trex.log"
+                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l ~/trex_code/out/trex.log"
                     fi
-
-                    wait $tcpreplay_pid 
+                    
+                    wait $tcpreplay_pid
                     scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
 
                     # --- Cleanup ---
@@ -210,7 +213,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
 
-                    # sudo pkill -f 'trace_pipe'
+                    sudo pkill -f 'trace_pipe'
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'

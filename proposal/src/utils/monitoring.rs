@@ -1,4 +1,4 @@
-use std::{collections::{HashMap, HashSet}, io::{BufRead, BufReader}};
+use std::{collections::HashSet, io::{BufRead, BufReader}};
 use sysinfo::System;
 
 use std::fs::File;
@@ -8,7 +8,12 @@ use libbpf_rs::{MapCore, MapImpl};
 
 use notify::{RecommendedWatcher, Watcher, RecursiveMode, Config};
 
-pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u64, prev_drop_count: u64) -> Option<(u64, u64, f64)> {
+pub fn monitor_dropped_pkts_suricata(
+    suricata_folder: &str, 
+    prev_packet_count: u64, 
+    prev_drop_count: u64,
+    prev_drop_percent: f64
+) -> Result<(u64, u64, f64), Box<dyn std::error::Error>> {
     let stats_file = format!("{}/stats.log", suricata_folder);
     if let Ok(file) = File::open(&stats_file) {
         let mut new_packets: u64 = 0;
@@ -38,24 +43,21 @@ pub fn monitor_dropped_pkts_suricata(suricata_folder: &str, prev_packet_count: u
         }
 
         if new_packets == 0 || new_packets == prev_packet_count {
-            return None;
+            return Ok((new_packets, new_drops, prev_drop_percent));
         }
 
         let delta_packets = new_packets - prev_packet_count;
         let delta_drops = new_drops - prev_drop_count;
         if prev_packet_count > 0u64 {
-            println!("  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100.0*prev_drop_count as f64)/prev_packet_count as f64);
+            println!("(Suricata)  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100.0*prev_drop_count as f64)/prev_packet_count as f64);
         }
 
         let drops_percent = (100.0*delta_drops as f64)/delta_packets as f64;
-        println!("  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, drops_percent);
-        return Some((new_packets, new_drops, drops_percent));
-    } else {
-        eprintln!("Failed to open {}", stats_file);
-    }
+        println!("(Suricata)  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, drops_percent);
+        return Ok((new_packets, new_drops, drops_percent));
+    } 
 
-    return None;
-
+    return Err("Failed to read Suricata stats. Dropped packet percentage is not used to change sampling behaviour".into());
 }
 
 pub fn monitor_cpus(system: &mut System, start_core: u8, end_core: u8) -> Vec<f32> {
@@ -123,7 +125,7 @@ fn protocol_string_to_u8(protocol: &str) -> u8 {
     }
 }
 
-fn process_alert(line: &str) -> Alert {
+fn process_alert(line: &str) -> Result<Alert, Box<dyn std::error::Error>> {
     let split_line: Vec<&str> = line.split(' ').collect(); 
     let last_pos = split_line.len() - 1;
 
@@ -148,50 +150,31 @@ fn process_alert(line: &str) -> Alert {
     let dirty_priority = split_line.get(last_pos-4).unwrap_or(&"Unknown protocol");
     let clean_priority = dirty_priority.trim_matches(']');
 
-    return Alert {
+    return Ok(Alert {
         five_tuple,
         signature: clean_signature.to_string(),
         priority: clean_priority.to_string(),
-    };
+    });
 }
 
-fn update_map(map: &MapImpl, alert: &Alert, local_alerted_flows: &mut HashMap<FiveTuple, (HashSet<String>, u8)>) {
+fn update_map(map: &MapImpl, alert: &Alert, local_alerted_flows: &mut HashSet<FiveTuple>) {
     let mut flow_start = 0;
     if let Ok(Some(entry)) = map.lookup(&alert.five_tuple.to_bytes(), libbpf_rs::MapFlags::ANY) {
-        flow_start = u64::from_le_bytes(entry[2..10].try_into().unwrap());
+        flow_start = u64::from_le_bytes(entry[1..9].try_into().unwrap());
     } else {
-        println!("Flow not found in BPF map");
-        if local_alerted_flows.contains_key(&alert.five_tuple){
-            println!("Flow found in local map but not in BPF map, removing flow from local map");
+        if local_alerted_flows.contains(&alert.five_tuple){
             local_alerted_flows.remove(&alert.five_tuple);
         }
     }
 
-    if local_alerted_flows.contains_key(&alert.five_tuple) {
-        if !local_alerted_flows.get(&alert.five_tuple).unwrap().0.contains(&alert.signature) {
-            local_alerted_flows.get_mut(&alert.five_tuple).unwrap().0.insert(alert.signature.clone());
-            local_alerted_flows.get_mut(&alert.five_tuple).unwrap().1 += 1;
-
-            let mut config = Vec::new();
-            config.extend_from_slice(&local_alerted_flows.get(&alert.five_tuple).unwrap().1.to_le_bytes());
-            config.extend_from_slice(&1u8.to_le_bytes());
-            config.extend_from_slice(&flow_start.to_le_bytes());
-            map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
-
-            println!("Old flow new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);
-        }
-    } else {
-        let increase: u8 = 2;
-        local_alerted_flows.insert(alert.five_tuple.clone(), (HashSet::from([alert.signature.clone()]), increase));
-
-        let mut config = Vec::new();
-        config.extend_from_slice(&increase.to_le_bytes());
-        config.extend_from_slice(&1u8.to_le_bytes());
-        config.extend_from_slice(&0u64.to_le_bytes());
-        map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
-
-        println!("New flow with new alert {:?}: {}, priority: {}", alert.five_tuple, alert.signature, alert.priority);
+    if !local_alerted_flows.contains(&alert.five_tuple) {
+        local_alerted_flows.insert(alert.five_tuple.clone());
     }
+
+    let mut config = Vec::new();
+    config.extend_from_slice(&1u8.to_le_bytes());
+    config.extend_from_slice(&flow_start.to_le_bytes());
+    map.update(&alert.five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
 }
 
 pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Object) -> Result<(), Box<dyn std::error::Error>> {
@@ -210,7 +193,7 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
 
         println!("Watching {:?} for changes...", path);
 
-        let mut local_alerted_flows = HashMap::<FiveTuple, (HashSet<String>, u8)>::new();
+        let mut local_alerted_flows = HashSet::<FiveTuple>::new();
         let mut lines_to_skip = 0;
         for result in rx {
             if let Ok(event) = result {
@@ -219,8 +202,11 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
                         let file = BufReader::new(file);
                         let mut lines_read = 0;
                         file.lines().skip(lines_to_skip).filter_map(|line| line.ok()).for_each(|line| {
-                            let alert = process_alert(&line);
-                            update_map(&map, &alert, &mut local_alerted_flows);
+                            if let Ok(alert) = process_alert(&line) {
+                                update_map(&map, &alert, &mut local_alerted_flows);
+                            }else{
+                                eprintln!("Failed to parse alert line: {}", line);
+                            }
                             lines_read += 1;
                         });
                         lines_to_skip += lines_read;

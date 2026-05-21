@@ -60,6 +60,7 @@ def main(eve_file, txt_file):
         return
 
     # 3. Print results for each missed alert
+    no_alert_and_no_flows = 0 
     for alert_line in missed_alert_lines:
         print(f"\nProcessing: {alert_line}")
         if matches[alert_line]['forward']:
@@ -69,13 +70,19 @@ def main(eve_file, txt_file):
                 print(json.dumps(match['event'], indent=2))
         else:
             print("No forward flows found.")
+
         if matches[alert_line]['reverse']:
             print(f"\nFound {len(matches[alert_line]['reverse'])} reverse flow(s):")
             for match in matches[alert_line]['reverse']:
                 print(f"\n[Line {match['line_num']}]")
                 print(json.dumps(match['event'], indent=2))
+            continue
         else:
             print("No reverse flows found.")
+
+        no_alert_and_no_flows += 1
+
+    print(f"\nTotal MISSED ALERT lines with no forward or reverse flows: {no_alert_and_no_flows}")
 
 
 if __name__ == '__main__':

@@ -10,18 +10,24 @@
 #include "utils/five_tuple.h"
 
 #define FLOW_WINDOW_SIZE_NS 15000000000 /* 15 seconds in nanoseconds */
-#define FLOW_ENTRIES 2100000
+#define FLOW_ENTRIES 4100000
 #define ALERT_FLOWS_ENTRIES 100000
-#define FLOW_LENGTH_THRESHOLD 50
 
 const __u64 SCALE = 1000000; 
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
-    __type(value, __u32);
+    __type(value, __u64);
     __uint(max_entries, 1);
-} total_packet_count SEC(".maps");;
+} total_packet_count SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __type(key, __u32);
+    __type(value, __u64);
+    __uint(max_entries, 1);
+} total_packets_dropped SEC(".maps");
 
 typedef struct __attribute__((__packed__)) {
     __u64 packets;
@@ -38,7 +44,6 @@ struct {
 
 
 typedef struct __attribute__((__packed__)){
-    __u8 increase;
     __u8 first_occurence;
     __u64 start;
 } alert_value;
@@ -56,7 +61,7 @@ struct {
     __type(key, __u32);
     __type(value, __u32);
     __uint(max_entries, 1);
-} sampling_modifier SEC(".maps");
+} sampling_value SEC(".maps");
 
 
 SEC("xdp")
@@ -67,7 +72,7 @@ int sampling(struct xdp_md *ctx) {
                             .head = (void *)(unsigned long)ctx->data };
     
     __u32 key = 0;
-    __u32 *counter = bpf_map_lookup_elem(&total_packet_count, &key);
+    __u64 *counter = bpf_map_lookup_elem(&total_packet_count, &key);
     if (counter){
         __sync_fetch_and_add(counter, 1);
     }
@@ -127,42 +132,30 @@ int sampling(struct xdp_md *ctx) {
     
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     if (flow){
+        alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
         if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
             flow->packets = 0;
+            if (alerted) {
+                bpf_map_delete_elem(&alerted_flows, &flow_key);
+            }
         }
 
         flow->packets++;
         flow->last_seen = curr_time;
 
-        __u32 *modifier = bpf_map_lookup_elem(&sampling_modifier, &key);
-        __u32 multiplier = modifier ? *modifier : 0;
-        if (multiplier > 0){
-            __u8 alerted_multiplier = 1;
-            __u64 sampling_percentage = 0;
-            alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
-            if (alerted) {
-                if (alerted->first_occurence){
-                    alerted->start = flow->packets;
-                    alerted_multiplier = alerted->increase;
-                    alerted->first_occurence = 0;
-                } else{
-                    alerted_multiplier = alerted->increase;
-                }
-                sampling_percentage = ((SCALE*(flow->packets - alerted->start)*(flow->packets - alerted->start)) / ((__u64)FLOW_LENGTH_THRESHOLD*multiplier*alerted_multiplier)) / 100;
-                // bpf_printk("Alerted Flow at %u, current is %u with flow key ip src: %d.%d.%d.%d, sport: %d\n", flow->start, flow->packets,
-                //     flow_key.saddr[0], flow_key.saddr[1], flow_key.saddr[2], flow_key.saddr[3], flow_key.sport);       
-            }else{
-                sampling_percentage = ((SCALE*flow->packets*flow->packets) / ((__u64)FLOW_LENGTH_THRESHOLD*multiplier)) / 100;
-            }
-
-            //  if (flow_key.saddr[0] == 10 && flow_key.saddr[1] == 234 && flow_key.saddr[2] == 234 && flow_key.saddr[3] == 234) {
-            //     bpf_printk("Port %u, Flow packets: %d, start: %d, multiplier: %d, sampled %llu\n", flow_key.sport, flow->packets, flow->start, multiplier*alerted_multiplier, sample);
-            // }
-            
-            if (bpf_get_prandom_u32() % SCALE < sampling_percentage) {
-                return XDP_DROP;
-            }
+        if (alerted) {
+            return XDP_PASS;
         }
+
+        __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
+        if (packets_to_sample && *packets_to_sample > 0 && flow->packets >= *packets_to_sample){
+            __u64 *dropped = bpf_map_lookup_elem(&total_packets_dropped, &key);
+            if (dropped){
+                __sync_fetch_and_add(dropped, 1);
+            }
+            return XDP_DROP;
+        }
+        
     }else{
         flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);

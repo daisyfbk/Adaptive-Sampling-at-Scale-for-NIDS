@@ -5,50 +5,47 @@ import matplotlib.pyplot as plt
 
 def read_flows(filename):
     packets = []
-    bytes_list = []
     
     with open(filename, 'r') as f:
         for line in f:
             line = line.strip()
             if line:
-                parts = line.split(',')
-                packets.append(int(parts[0]))
-                bytes_list.append(int(parts[1]))
+                packets.append(int(line))
     
-    return packets, bytes_list
+    return packets
 
-def plot_cdf(packets, bytes_list, output_file):
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
-    
-    # CDF for packets
+def plot_cdf(packets, output_file):
+    fig, ax1 = plt.subplots(1, 1, figsize=(6, 5))
+
+    # Flow-count CDF: each flow contributes equally.
     sorted_packets = np.sort(packets)
     cdf_packets = np.arange(1, len(sorted_packets) + 1) / len(sorted_packets)
-    ax1.plot(sorted_packets, cdf_packets)
+    ax1.plot(sorted_packets, cdf_packets, label='Flow CDF')
+
+    # Packet-weighted CDF: each flow contributes proportionally to its size.
+    unique_sizes, flows_per_size = np.unique(sorted_packets, return_counts=True)
+    packets_per_flowsize = unique_sizes * flows_per_size
+    cdf_packet_share = np.cumsum(packets_per_flowsize) / np.sum(packets_per_flowsize)
+    ax1.step(unique_sizes, cdf_packet_share, where='post', label='Packet-share CDF')
+
     ax1.set_xlabel('Packets per Flow')
     ax1.set_ylabel('CDF')
     ax1.set_xscale('log')
     ax1.grid(True)
-    
-    # CDF for bytes
-    sorted_bytes = np.sort(bytes_list)
-    cdf_bytes = np.arange(1, len(sorted_bytes) + 1) / len(sorted_bytes)
-    ax2.plot(sorted_bytes, cdf_bytes)
-    ax2.set_xlabel('Bytes per Flow')
-    ax2.set_ylabel('CDF')
-    ax2.set_xscale('log')
-    ax2.grid(True)
+    ax1.legend(loc='lower right')
     
     plt.tight_layout()
     plt.savefig(output_file)
     print(f"Plot saved to {output_file}")
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Plot CDF of flow packets and bytes')
-    parser.add_argument('-i', '--input_file', help='Input file with flows (packets,bytes per line)', required=True)
+    parser = argparse.ArgumentParser(description='Plot CDF of flow packets')
+    parser.add_argument('-i', '--input_file', help='Input file with flows (packets per line)', required=True)
     parser.add_argument('-o', '--output_folder', help='Output folder for the plot', default='cdf_plot.png', required=True)
     args = parser.parse_args()
 
-    packets, bytes_list = read_flows(args.input_file)
-    
+    packets = read_flows(args.input_file)
+
+    os.makedirs(args.output_folder, exist_ok=True)
     output_file = args.output_folder + "/CDF_" + os.path.basename(args.input_file).replace(".txt", "") + ".png"
-    plot_cdf(packets, bytes_list, output_file)
+    plot_cdf(packets, output_file)

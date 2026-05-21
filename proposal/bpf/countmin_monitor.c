@@ -16,10 +16,9 @@
 
 #define FLOW_WINDOW_SIZE_NS 15000000000 /* 15 seconds in nanoseconds */
 #define ALERT_FLOWS_ENTRIES 100000
-#define FLOW_LENGTH_THRESHOLD 50
 
 #define N_HASHES 5
-#define COUNTMIN_SIZE 500000
+#define COUNTMIN_SIZE 820000
 
 const __u64 SCALE = 1000000; 
 
@@ -101,7 +100,6 @@ static __u64 countmin_add_and_get(five_tuple *key){
 
 
 typedef struct __attribute__((__packed__)){
-    __u8 increase;
     __u8 first_occurence;
     __u64 start;
 } alert_value;
@@ -118,7 +116,7 @@ struct {
     __type(key, __u32);
     __type(value, __u32);
     __uint(max_entries, 1);
-} sampling_modifier SEC(".maps");
+} sampling_value SEC(".maps");
 
 
 SEC("xdp")
@@ -189,29 +187,16 @@ int sampling(struct xdp_md *ctx) {
     
     __u64 min_count = countmin_add_and_get(&flow_key);
     if (min_count){
-        __u32 *modifier = bpf_map_lookup_elem(&sampling_modifier, &key);
-        __u32 multiplier = modifier ? *modifier : 0;
-        if (multiplier > 0){
-            __u8 alerted_multiplier = 1;
-            __u64 sampling_percentage = 0;
-            alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
-            if (alerted) {
-                if (alerted->first_occurence){
-                    alerted->start = min_count;
-                    alerted_multiplier = alerted->increase;
-                    alerted->first_occurence = 0;
-                } else{
-                    alerted_multiplier = alerted->increase;
-                }
-                sampling_percentage = ((SCALE*(min_count - alerted->start)*(min_count - alerted->start)) / ((__u64)FLOW_LENGTH_THRESHOLD*multiplier*alerted_multiplier)) / 100;
-            }else{
-                sampling_percentage = ((SCALE*min_count*min_count) / ((__u64)FLOW_LENGTH_THRESHOLD*multiplier)) / 100;
-            }
-
-            if (bpf_get_prandom_u32() % SCALE < sampling_percentage) {
-                return XDP_DROP;
-            }
+        alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
+        if (alerted) {
+            return XDP_PASS;
         }
+
+        __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
+        if (packets_to_sample && *packets_to_sample > 0 && min_count >= *packets_to_sample){
+            return XDP_DROP;
+        }
+   
     }
 
     return XDP_PASS;

@@ -251,7 +251,7 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
     # Check alerts not in baseline strategy   
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
-    proposal_missed_alerts = set()
+    proposal_missed_alerts = {}
     if baseline_alerts:
         for cores in sorted(parsed_results.keys()):
             if cores != "baseline":
@@ -262,7 +262,7 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
                     print("Cores Num: ", cores ,"Strategy:", strategy)
                     print("Correct Alerts to Baseline:", len(non_baseline_alerts & baseline_alerts), " Missed Alerts:", len(baseline_alerts - non_baseline_alerts), "Additional Alerts:", len(non_baseline_alerts - baseline_alerts))
                     if "proposal" in strategy:
-                        proposal_missed_alerts = baseline_alerts - non_baseline_alerts
+                        proposal_missed_alerts[strategy] = baseline_alerts - non_baseline_alerts
                        
                     print("Correct Signatures to Baseline:", len(non_baseline_signatures & baseline_signatures), " Missed Signatures:", len(baseline_signatures - non_baseline_signatures))
                     print("MISSED SIGNATURES:", baseline_signatures - non_baseline_signatures)
@@ -395,9 +395,8 @@ def get_strategies_and_names(parsed_results, cores):
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
             3 if "queue_packet_sample_200" in s else
-            4 if "flow_packet_sample_50_15" in s else 
-            5 if "flow_packet_sample_50_60" in s else 
-            6 if "proposal" in s else 7
+            4 if "flow_packet" in s else 
+            5 if "proposal" in s else 7
         )
     )
     strategies_names = []
@@ -408,16 +407,16 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"Flow Packet Sample\nN={n},T={t}s")
+            strategies_names.append(f"FP N={n},T={t}s")
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
-            strategies_names.append(f"Queue Packet Sample\nN=1/{n}")
+            strategies_names.append(f"QP N=1/{n}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
         
-    return strategies[:8], strategies_names[:8]
+    return strategies, strategies_names
 
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []
@@ -681,6 +680,7 @@ def plot_heatmap_sampling(parsed_results, output_folder):
 
             plt.suptitle(f"Flow Sampling Detection Performance - Cores: {cores}", fontsize=14)
             plt.tight_layout()
+
             output_path = os.path.join(output_folder, f"heatmap_flow_sampling_{filename_prefix}_{cores}_cores.png")
             plt.savefig(output_path)
             plt.close()
@@ -729,9 +729,10 @@ def main():
     plot_heatmap_sampling(parsed_results, args.output_folder)
 
     if proposal_missed_alerts:
-        with open(os.path.join(args.output_folder, "proposal_missed_alerts.txt"), 'w') as f:
-            for alert in sorted(proposal_missed_alerts):
-                f.write(alert + "\n")
+        for strategy, missed_alerts in proposal_missed_alerts.items():
+            with open(os.path.join(args.output_folder, strategy+"_missed_alerts"), 'w') as f:
+                for alert in sorted(missed_alerts):
+                    f.write(alert + "\n")
 
 
 if __name__ == '__main__':
