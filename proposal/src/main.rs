@@ -109,9 +109,9 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
 }
 
 fn compute_metrics_decision(avg_cpu_usage: f32, old_avg_cpu_usage: f32, drops_percent: f64) -> (SamplingMultiplier, SamplingMultiplier) {
-    let mut cpu_decision = if avg_cpu_usage > INCREASE_CPU_USAGE_THRESHOLD {
+    let mut cpu_decision = if avg_cpu_usage > 100.0 - CPU_USAGE_THRESHOLD {
         SamplingMultiplier::CpuUsageIncrease
-    } else if avg_cpu_usage < DECREASE_CPU_USAGE_THRESHOLD {
+    } else if avg_cpu_usage < CPU_USAGE_THRESHOLD {
         SamplingMultiplier::CpuUsageDecrease
     } else {
         SamplingMultiplier::Nothing
@@ -120,7 +120,7 @@ fn compute_metrics_decision(avg_cpu_usage: f32, old_avg_cpu_usage: f32, drops_pe
     if avg_cpu_usage > old_avg_cpu_usage {
         if (avg_cpu_usage - old_avg_cpu_usage)/old_avg_cpu_usage > 0.5 {
             cpu_decision = SamplingMultiplier::CpuUsageIncrease;
-        }else if cpu_decision == SamplingMultiplier::Nothing && (avg_cpu_usage - old_avg_cpu_usage)/old_avg_cpu_usage < DECREASE_CPU_USAGE_THRESHOLD as f32 / 100.0 {
+        }else if cpu_decision == SamplingMultiplier::Nothing && (avg_cpu_usage - old_avg_cpu_usage)/old_avg_cpu_usage < CPU_USAGE_THRESHOLD as f32 / 100.0 {
             cpu_decision = SamplingMultiplier::CpuUsageDecrease;
         }
     }
@@ -275,7 +275,7 @@ fn main() {
 
         let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, previous_cpu_usage, drops_percent);
         let mut decision = max(cpu_usage_decision, dropped_pkts_decision);
-        if decision == SamplingMultiplier::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > DECREASE_CPU_USAGE_THRESHOLD{
+        if decision == SamplingMultiplier::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_THRESHOLD{
             decision = SamplingMultiplier::Nothing;
         }
         println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Drops by filter {}, Packets in previous window {}, Packets to sample {}, Decision {:?}", 

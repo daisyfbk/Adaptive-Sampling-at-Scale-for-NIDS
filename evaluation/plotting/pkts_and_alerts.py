@@ -817,6 +817,15 @@ def main():
                 for alert in sorted(missed_alerts):
                     f.write(alert + "\n")
 
+    alerts_appearing_after_others = 0
+    for flow_key, signatures in parsed_results["baseline"]["alerts"].items():
+        alerts_appearing_after_others += len(signatures) - 1
+
+    print(f"Flows with alerts: {len(parsed_results['baseline']['alerts'])}")
+    print(f"Total unique alerts in baseline: {len(parsed_results['baseline']['unique_alerts'])}")
+    print(f"Unique alerts appearing after others: {alerts_appearing_after_others}")
+        
+
 
 if __name__ == '__main__':
     main()

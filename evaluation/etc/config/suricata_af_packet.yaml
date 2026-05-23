@@ -502,7 +502,7 @@ logging:
 
 # Linux high speed capture support
 af-packet:
-  - interface: ens3f0np0
+  - interface: default
     # Number of receive threads. "auto" uses the number of cores
     threads: 8 
     # Default clusterid. AF_PACKET will load balance packets based on flow.
@@ -564,14 +564,6 @@ af-packet:
     #copy-iface: eth1
     #  For eBPF and XDP setup including bypass, filter and load balancing, please
     #  see doc/userguide/capture-hardware/ebpf-xdp.rst for more info.
-
-  # Put default values here. These will be used for an interface that is not
-  # in the list above.
-  - interface: default
-    #threads: 8 
-    # If left commented out, defaults to true when not in a copy
-    # (inline) mode.
-    #tpacket-v3: yes
 
 # Settings for reading pcap files
 pcap-file:

@@ -11,7 +11,7 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 15000000000 /* 15 second in nanoseconds */
 
-#define FLOW_ENTRIES 410000 // 4100000
+#define FLOW_ENTRIES 4100000 // 4100000
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -142,6 +142,7 @@ int sample(struct xdp_md *ctx) {
         flow->last_seen = curr_time;
 
         if (flow->packets <= sampler->packets_to_sample) {
+            //flow->last_seen = curr_time;
             return XDP_PASS;
         }
 

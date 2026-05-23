@@ -52,12 +52,12 @@ loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_AGH.txt 35"  "4000000_BRAS.txt 10" "4000000_MAWI.txt 45")  #  "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_MAWI.txt 45" "4000000_AGH.txt 35" "4000000_BRAS.txt 10")  # "4000000_MAWI.txt 45"  "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60" "15") # "30" "5"
+flow_packet_sample_t=("60" "15") # "5" "1"
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
@@ -78,9 +78,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"proposal"* && $sampling_mode != *"flow"* ]]; then
-                continue
-            fi
+            # if [[ $sampling_mode != *"proposal"* ]]; then
+            #     continue
+            # fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")
@@ -89,7 +89,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("hashmap" "countmin") #  ""hashmap" "
+                sampling_configs=("hashmap") #  ""hashmap" "
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -143,7 +143,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sampling_pid=$!
                     fi
 
-                    sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
+                    # sudo cat /sys/kernel/debug/tracing/trace_pipe > "$output_folder_final"/trace_pipe.log 2>&1 &
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
@@ -213,7 +213,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
 
-                    sudo pkill -f 'trace_pipe'
+                    # sudo pkill -f 'trace_pipe'
 
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'

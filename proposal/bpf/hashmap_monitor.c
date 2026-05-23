@@ -10,7 +10,7 @@
 #include "utils/five_tuple.h"
 
 #define FLOW_WINDOW_SIZE_NS 15000000000 /* 15 seconds in nanoseconds */
-#define FLOW_ENTRIES 410000
+#define FLOW_ENTRIES 4100000
 #define ALERT_FLOWS_ENTRIES 100000
 
 const __u64 SCALE = 1000000; 
