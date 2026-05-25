@@ -48,11 +48,11 @@ suricata_threads=(8) #16 32)
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
 # Experiment settings
-loops=1
+loops=5
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_MAWI.txt 45" "4000000_AGH.txt 35" "4000000_BRAS.txt 10")  # "4000000_MAWI.txt 45"  "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_AGH.txt 35"  "4000000_BRAS.txt 10")  # "4000000_MAWI.txt 45"  "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -64,6 +64,14 @@ for packets in "${flow_packet_sample_n[@]}"; do
     done
 done
 queue_packet_sample_configs=("20" "2")
+
+proposal_cpu_thresholds=("70.0" "80.0")
+proposal_monitoring_iterval_ms=("500" "250" "125")
+for threshold in "${proposal_cpu_thresholds[@]}"; do
+    for interval in "${proposal_monitoring_iterval_ms[@]}"; do
+        proposal_configs+=("$threshold $interval")
+    done
+done
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
 echo "Starting performance experiment --- Mode: $mode; Ruleset: $ruleset; config: $config;\n"
@@ -89,7 +97,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 sampling_configs=("${queue_packet_sample_configs[@]}")
                 sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
             elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("hashmap") #  ""hashmap" "
+                sampling_configs=("${proposal_configs[@]}")
+                sampling_config_file=$proposal_folder/src/utils/constants.rs
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -108,6 +117,11 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     read -r packets <<< "$sample_config"
                     echo "Updating sampling config: packets=$packets"
                     sed -i "s/\"packets\":.*/\"packets\": $packets/" $sampling_config_file
+                elif [[ $sampling_mode == "proposal" ]]; then
+                    read -r threshold interval <<< "$sample_config"
+                    echo "Updating proposal config: CPU threshold=$threshold, monitoring interval=$interval"
+                    sed -i "s/CPU_USAGE_THRESHOLD: f32 =.*/CPU_USAGE_THRESHOLD: f32 =  $threshold;/" $sampling_config_file
+                    sed -i "s/CPU_MONITORING_INTERVAL: u64 =.*/CPU_MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
                 fi
 
                 for i in $(seq 1 $loops); do
@@ -122,7 +136,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
                         output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
                     elif [[ $sampling_mode == "proposal" ]]; then
-                        output_folder_final=$output_folder_temp/"proposal_${sample_config}"/"loop_$i/"
+                        output_folder_final=$output_folder_temp/"proposal_${threshold}_${interval}"/"loop_$i/"
                     fi
 
                     if [[ "$0" != /* ]]; then
@@ -132,14 +146,14 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     rm -f "$output_folder_final"/*
 
                     # Start sampling/proposal if needed
-                    if [[ -v sampling_config_file ]]; then
+                    if [[ $sampling_mode != *"proposal"* && -v sampling_config_file ]]; then
                         cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
                         sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
-                    elif [[ $sampling_mode == *"proposal"* ]]; then
+                    elif [[ $sampling_mode == *"proposal"* && -v sampling_config_file ]]; then
                         echo $proposal_folder
                         cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range -m $sample_config > "$output_folder_final"/proposal.log 2>&1 &
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/proposal.log 2>&1 &
                         sampling_pid=$!
                     fi
 
@@ -212,7 +226,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Waiting for monitor to finish..."
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
-
+                    
                     # sudo pkill -f 'trace_pipe'
 
                     sleep 5

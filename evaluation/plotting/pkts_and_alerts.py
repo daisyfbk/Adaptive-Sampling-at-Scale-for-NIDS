@@ -422,12 +422,23 @@ def get_strategies_and_names(parsed_results, cores):
         
     return strategies[:10], strategies_names[:10]
 
+def _mean_std(values):
+    if not values:
+        return 0.0, 0.0
+
+    return float(np.mean(values)), float(np.std(values))
+
 def compute_metrics(parsed_results, cores, strategies, mode):
     packets_processed = []
+    packets_processed_std = []
     packets_dropped = []
+    packets_dropped_std = []
     packets_not_rx_by_os = []
+    packets_not_rx_by_os_std = []
     packets_filtered_by_xdp = []
+    packets_filtered_by_xdp_std = []
     found_attacks = []
+    found_attacks_std = []
 
     if mode == "signatures":
         baseline_set = parsed_results["baseline"]["unique_signatures"]
@@ -436,47 +447,81 @@ def compute_metrics(parsed_results, cores, strategies, mode):
         baseline_alerts_count = len(baseline_set)
 
     for strategy in strategies:
-        data = parsed_results[cores][strategy][0]
-        percentage_packets_processed = (int(data["packets_rx_by_suricata"]) - int(data["drops"])) / int(data["tx_packets"]) * 100
-        packets_processed.append(percentage_packets_processed)
+        strategy_runs = parsed_results[cores][strategy]
+        processed_values = []
+        dropped_values = []
+        not_rx_values = []
+        filtered_values = []
+        found_values = []
 
-        percentage_packets_dropped = int(data["drops"]) / int(data["tx_packets"]) * 100
-        packets_dropped.append(percentage_packets_dropped)
+        for data in strategy_runs:
+            tx_packets = int(data["tx_packets"])
+            if tx_packets <= 0:
+                continue
 
-        percentage_packets_not_rx_by_os = (int(data["tx_packets"]) - int(data["rx_packets"])) / int(data["tx_packets"]) * 100
-        packets_not_rx_by_os.append(percentage_packets_not_rx_by_os)
+            percentage_packets_processed = (int(data["packets_rx_by_suricata"]) - int(data["drops"])) / tx_packets * 100
+            processed_values.append(percentage_packets_processed)
 
-        if "no_sampling" in strategy:
-            percentage_packets_filtered_by_xdp = 0
-            packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
-        else:
-            percentage_packets_filtered_by_xdp = (int(data["rx_packets"]) - int(data["packets_rx_by_suricata"])) / int(data["tx_packets"]) * 100
-            packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
+            percentage_packets_dropped = int(data["drops"]) / tx_packets * 100
+            dropped_values.append(percentage_packets_dropped)
 
-        if mode == "signatures":
-            non_baseline_set = data["unique_signatures"]
-            found_count = len(non_baseline_set & baseline_set)
-            found_attacks.append(found_count)
-        else:
-            non_baseline_set = data["unique_alerts"]
-            found_count = len(non_baseline_set & baseline_set)
-            percentage_correct = (found_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
-            found_attacks.append(percentage_correct)
+            percentage_packets_not_rx_by_os = (tx_packets - int(data["rx_packets"])) / tx_packets * 100
+            not_rx_values.append(percentage_packets_not_rx_by_os)
+
+            if "no_sampling" in strategy:
+                filtered_values.append(0.0)
+            else:
+                percentage_packets_filtered_by_xdp = (int(data["rx_packets"]) - int(data["packets_rx_by_suricata"])) / tx_packets * 100
+                filtered_values.append(percentage_packets_filtered_by_xdp)
+
+            if mode == "signatures":
+                non_baseline_set = set(data["unique_signatures"])
+                found_values.append(float(len(non_baseline_set & baseline_set)))
+            else:
+                non_baseline_set = set(data["unique_alerts"])
+                found_count = len(non_baseline_set & baseline_set)
+                percentage_correct = (found_count / baseline_alerts_count * 100) if baseline_alerts_count > 0 else 0
+                found_values.append(float(percentage_correct))
+
+        mean_value, std_value = _mean_std(processed_values)
+        packets_processed.append(mean_value)
+        packets_processed_std.append(std_value)
+
+        mean_value, std_value = _mean_std(dropped_values)
+        packets_dropped.append(mean_value)
+        packets_dropped_std.append(std_value)
+
+        mean_value, std_value = _mean_std(not_rx_values)
+        packets_not_rx_by_os.append(mean_value)
+        packets_not_rx_by_os_std.append(std_value)
+
+        mean_value, std_value = _mean_std(filtered_values)
+        packets_filtered_by_xdp.append(mean_value)
+        packets_filtered_by_xdp_std.append(std_value)
+
+        mean_value, std_value = _mean_std(found_values)
+        found_attacks.append(mean_value)
+        found_attacks_std.append(std_value)
 
     return {
         "packets_processed": packets_processed,
+        "packets_processed_std": packets_processed_std,
         "packets_dropped": packets_dropped,
+        "packets_dropped_std": packets_dropped_std,
         "packets_not_rx_by_os": packets_not_rx_by_os,
+        "packets_not_rx_by_os_std": packets_not_rx_by_os_std,
         "packets_filtered_by_xdp": packets_filtered_by_xdp,
+        "packets_filtered_by_xdp_std": packets_filtered_by_xdp_std,
         "found_attacks": found_attacks,
+        "found_attacks_std": found_attacks_std,
         "baseline_set": baseline_set
     }
 
 def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores, mode="signatures"):
-    ax.bar(x, metrics["packets_processed"], color="#59a14f", alpha=0.8, label='Packets Processed')
-    ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
-    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
-    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
+    ax.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color="#59a14f", alpha=0.8, label='Packets Processed')
+    ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
+    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
+    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
     
     ax.set_ylabel('Packets (%)', color='black')
     ax.set_ylim(0, 105)
@@ -485,7 +530,7 @@ def _plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cor
     handles, labels = ax.get_legend_handles_labels()
     ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(1.05, 1), loc='upper left')
 
-    ax2.plot(x, metrics["found_attacks"], color='green', marker='o', linewidth=2, markersize=8)
+    ax2.errorbar(x, metrics["found_attacks"], yerr=metrics["found_attacks_std"], color='green', marker='o', linewidth=2, markersize=8, capsize=4)
     ax2.set_ylabel(f'Correct {mode.capitalize()} '+"%" if mode == "alerts" else "", color='green')
     if mode == "signatures":
         ax2.set_ylim(0, len(metrics["baseline_set"]) + 1)
@@ -568,30 +613,49 @@ def plot_alerts_vs_baseline(parsed_results, output_folder):
         x = np.arange(len(strategies))
 
         total_alerts_pct = []
+        total_alerts_std = []
         unique_alerts_pct = []
+        unique_alerts_std = []
         unique_signatures_pct = []
+        unique_signatures_std = []
 
         for strategy in strategies:
-            data = parsed_results[cores][strategy][0]
+            runs = parsed_results[cores][strategy]
+            total_values = []
+            unique_alert_values = []
+            unique_signature_values = []
 
-            correct_alerts, missed_alerts = _original_alerts_to_baseline(baseline_alerts, data.get("alerts", {}))
-            total_alerts_vs_baseline = (correct_alerts /(correct_alerts + missed_alerts)) * 100 if (correct_alerts + missed_alerts) > 0 else 0 
-            total_alerts_pct.append(total_alerts_vs_baseline)
+            for data in runs:
+                correct_alerts, missed_alerts = _original_alerts_to_baseline(baseline_alerts, data.get("alerts", {}))
+                total_alerts_vs_baseline = (correct_alerts / (correct_alerts + missed_alerts)) * 100 if (correct_alerts + missed_alerts) > 0 else 0
+                total_values.append(total_alerts_vs_baseline)
 
-            strategy_unique_alerts = set(data.get("unique_alerts", set()))
-            correct_unique_alerts = len(strategy_unique_alerts & baseline_unique_alerts)
-            unique_alerts_vs_baseline = (correct_unique_alerts / len(baseline_unique_alerts) * 100) if baseline_unique_alerts else 0
-            unique_alerts_pct.append(unique_alerts_vs_baseline)
+                strategy_unique_alerts = set(data.get("unique_alerts", set()))
+                correct_unique_alerts = len(strategy_unique_alerts & baseline_unique_alerts)
+                unique_alerts_vs_baseline = (correct_unique_alerts / len(baseline_unique_alerts) * 100) if baseline_unique_alerts else 0
+                unique_alert_values.append(unique_alerts_vs_baseline)
 
-            strategy_unique_signatures = set(data.get("unique_signatures", set()))
-            correct_unique_signatures = len(strategy_unique_signatures & baseline_unique_signatures)
-            unique_signatures_vs_baseline = (correct_unique_signatures / len(baseline_unique_signatures) * 100) if baseline_unique_signatures else 0
-            unique_signatures_pct.append(unique_signatures_vs_baseline)
+                strategy_unique_signatures = set(data.get("unique_signatures", set()))
+                correct_unique_signatures = len(strategy_unique_signatures & baseline_unique_signatures)
+                unique_signatures_vs_baseline = (correct_unique_signatures / len(baseline_unique_signatures) * 100) if baseline_unique_signatures else 0
+                unique_signature_values.append(unique_signatures_vs_baseline)
+
+            mean_value, std_value = _mean_std(total_values)
+            total_alerts_pct.append(mean_value)
+            total_alerts_std.append(std_value)
+
+            mean_value, std_value = _mean_std(unique_alert_values)
+            unique_alerts_pct.append(mean_value)
+            unique_alerts_std.append(std_value)
+
+            mean_value, std_value = _mean_std(unique_signature_values)
+            unique_signatures_pct.append(mean_value)
+            unique_signatures_std.append(std_value)
 
         fig, ax = plt.subplots(figsize=(12, 6))
-        ax.plot(x, total_alerts_pct, marker="o", linewidth=2.2, color="#e15759", label="Total Alerts (%)")
-        ax.plot(x, unique_alerts_pct, marker="s", linewidth=2.2, color="#4e79a7", label="Unique Alerts (%)")
-        ax.plot(x, unique_signatures_pct, marker="^", linewidth=2.2, color="#59a14f", label="Unique Signatures (%)")
+        ax.errorbar(x, total_alerts_pct, yerr=total_alerts_std, marker="o", linewidth=2.2, color="#e15759", capsize=4, label="Total Alerts (%)")
+        ax.errorbar(x, unique_alerts_pct, yerr=unique_alerts_std, marker="s", linewidth=2.2, color="#4e79a7", capsize=4, label="Unique Alerts (%)")
+        ax.errorbar(x, unique_signatures_pct, yerr=unique_signatures_std, marker="^", linewidth=2.2, color="#59a14f", capsize=4, label="Unique Signatures (%)")
 
         ax.set_xlabel("Strategies")
         ax.set_ylabel("Compared to Baseline (%)")
@@ -678,10 +742,14 @@ def plot_cpu_usage(parsed_results, output_folder):
         plt.savefig(output_path)
         plt.close()
 
-def plot_heatmap_sampling(parsed_results, output_folder):
+def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
     baseline_signatures = set(parsed_results["baseline"]["unique_signatures"])
     baseline_alerts = set(parsed_results["baseline"]["unique_alerts"])
     flow_strategy_pattern = re.compile(r"flow_packet_sample_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
+    proposal_strategy_pattern = re.compile(r"proposal_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
+
+    if sampling_type not in {"flow_sampling", "proposal"}:
+        raise ValueError("sampling_type must be 'flow_sampling' or 'proposal'")
 
     for cores in sorted(parsed_results.keys()):
         if cores == "baseline":
@@ -689,12 +757,23 @@ def plot_heatmap_sampling(parsed_results, output_folder):
 
         flow_points = []
         for strategy in parsed_results[cores].keys():
-            match = flow_strategy_pattern.search(strategy)
-            if not match:
-                continue
+            if sampling_type == "flow_sampling":
+                match = flow_strategy_pattern.search(strategy)
+                if not match:
+                    continue
 
-            n_value = float(match.group(1))
-            t_value = float(match.group(2))
+                n_value = float(match.group(1))
+                t_value = float(match.group(2))
+            else:
+                match = proposal_strategy_pattern.search(strategy)
+                if not match:
+                    continue
+
+                # Proposal is encoded as proposal_N_T; plot remains N vs T.
+                n_value = float(match.group(1))
+                t_value = float(match.group(2))
+
+
             flow_points.append((strategy, n_value, t_value))
 
         if not flow_points:
@@ -711,21 +790,33 @@ def plot_heatmap_sampling(parsed_results, output_folder):
         xdp_rx_pct_matrix = np.full((len(n_values), len(t_values)), np.nan)
 
         for strategy, n_value, t_value in flow_points:
-            data = parsed_results[cores][strategy][0]
-            non_baseline_sigs = set(data["unique_signatures"])
-            non_baseline_alerts = set(data["unique_alerts"])
+            runs = parsed_results[cores][strategy]
+            sig_values = []
+            alert_values = []
+            drops_values = []
+            xdp_rx_values = []
 
-            sig_pct = len(non_baseline_sigs & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
-            alert_pct = len(non_baseline_alerts & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
-            drops_count = int(data["drops"])
-            xdp_rx_pct = (int(data["rx_packets"]) / int(data["tx_packets"]) * 100) if int(data["tx_packets"]) > 0 else 0
+            for data in runs:
+                non_baseline_sigs = set(data["unique_signatures"])
+                non_baseline_alerts = set(data["unique_alerts"])
+                tx_packets = int(data["tx_packets"])
+
+                sig_pct = len(non_baseline_sigs & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
+                alert_pct = len(non_baseline_alerts & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
+                drops_count = int(data["drops"])
+                xdp_rx_pct = (int(data["rx_packets"]) / tx_packets * 100) if tx_packets > 0 else 0
+
+                sig_values.append(sig_pct)
+                alert_values.append(alert_pct)
+                drops_values.append(drops_count)
+                xdp_rx_values.append(xdp_rx_pct)
 
             row = n_index[n_value]
             col = t_index[t_value]
-            sig_matrix[row, col] = sig_pct
-            alert_matrix[row, col] = alert_pct
-            drops_matrix[row, col] = drops_count
-            xdp_rx_pct_matrix[row, col] = xdp_rx_pct
+            sig_matrix[row, col] = np.mean(sig_values) if sig_values else np.nan
+            alert_matrix[row, col] = np.mean(alert_values) if alert_values else np.nan
+            drops_matrix[row, col] = np.mean(drops_values) if drops_values else np.nan
+            xdp_rx_pct_matrix[row, col] = np.mean(xdp_rx_values) if xdp_rx_values else np.nan
 
         for matrix, title, filename_prefix, cmap, vmin, vmax, is_percentage in [
             (sig_matrix, "Correct Signatures (%)", "signatures", "RdYlGn", 0, 100, True),
@@ -760,10 +851,11 @@ def plot_heatmap_sampling(parsed_results, output_folder):
                         label = f"{val:.1f}%" if is_percentage else f"{int(val):,}"
                         ax.text(j, i, label, ha="center", va="center", color="black", fontsize=12)
 
-            plt.suptitle(f"Flow Sampling Detection Performance - Cores: {cores}", fontsize=14)
+            plot_title = "Flow Sampling" if sampling_type == "flow_sampling" else "Proposal"
+            plt.suptitle(f"{plot_title} Detection Performance - Cores: {cores}", fontsize=14)
             plt.tight_layout()
 
-            output_path = os.path.join(output_folder, f"heatmap_flow_sampling_{filename_prefix}_{cores}_cores.png")
+            output_path = os.path.join(output_folder, f"heatmap_{sampling_type}_{filename_prefix}_{cores}_cores.png")
             plt.savefig(output_path)
             plt.close()
 
@@ -805,11 +897,12 @@ def main():
         parsed_results, proposal_missed_alerts = parse_folders(args.input_folder)
         save_to_intermediate_file(parsed_results, args.output_folder)
 
-    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
-    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
-    plot_alerts_vs_baseline(parsed_results, args.output_folder)
-    plot_cpu_usage(parsed_results, args.output_folder)
-    plot_heatmap_sampling(parsed_results, args.output_folder)
+    # plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
+    # plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    # plot_alerts_vs_baseline(parsed_results, args.output_folder)
+    # plot_cpu_usage(parsed_results, args.output_folder)
+    plot_heatmap_sampling(parsed_results, args.output_folder, "flow_sampling")
+    plot_heatmap_sampling(parsed_results, args.output_folder, "proposal")
 
     if proposal_missed_alerts:
         for strategy, missed_alerts in proposal_missed_alerts.items():

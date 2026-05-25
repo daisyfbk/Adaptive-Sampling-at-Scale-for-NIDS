@@ -1,6 +1,5 @@
-pub const CPU_MONITORING_INTERVAL: u64 = 1000; // in milliseconds
-
-pub const CPU_USAGE_THRESHOLD: f32 = 20.0; // CPU usage percentage threshold to increase sampling
+pub const CPU_MONITORING_INTERVAL: u64 =  125;
+pub const CPU_USAGE_THRESHOLD: f32 =  80.0;
 
 pub const DROPPED_PACKETS_INCREASE_THRESHOLD: f64 = 1.0; // Percentage of dropped packets to trigger increase in sampling
 

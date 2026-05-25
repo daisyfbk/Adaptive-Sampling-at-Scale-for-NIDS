@@ -13,7 +13,7 @@ use libbpf_rs::MapCore;
 use libbpf_rs::Xdp;
 use libbpf_rs::XdpFlags;
 
-use libc::{if_nametoindex};
+use libc::if_nametoindex;
 
 use clap::Parser;
 use ctrlc;
@@ -26,7 +26,6 @@ mod utils {
 
 use crate::utils::constants::*;
 use crate::utils::monitoring::*;
-
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -108,22 +107,14 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
     None
 }
 
-fn compute_metrics_decision(avg_cpu_usage: f32, old_avg_cpu_usage: f32, drops_percent: f64) -> (SamplingMultiplier, SamplingMultiplier) {
-    let mut cpu_decision = if avg_cpu_usage > 100.0 - CPU_USAGE_THRESHOLD {
+fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (SamplingMultiplier, SamplingMultiplier) {
+    let cpu_decision = if avg_cpu_usage > CPU_USAGE_THRESHOLD {
         SamplingMultiplier::CpuUsageIncrease
     } else if avg_cpu_usage < CPU_USAGE_THRESHOLD {
         SamplingMultiplier::CpuUsageDecrease
     } else {
         SamplingMultiplier::Nothing
     };
-
-    if avg_cpu_usage > old_avg_cpu_usage {
-        if (avg_cpu_usage - old_avg_cpu_usage)/old_avg_cpu_usage > 0.5 {
-            cpu_decision = SamplingMultiplier::CpuUsageIncrease;
-        }else if cpu_decision == SamplingMultiplier::Nothing && (avg_cpu_usage - old_avg_cpu_usage)/old_avg_cpu_usage < CPU_USAGE_THRESHOLD as f32 / 100.0 {
-            cpu_decision = SamplingMultiplier::CpuUsageDecrease;
-        }
-    }
 
     let drops_decision = if drops_percent > DROPPED_PACKETS_INCREASE_THRESHOLD {
         SamplingMultiplier::DroppedPacketsIncrease
@@ -134,23 +125,32 @@ fn compute_metrics_decision(avg_cpu_usage: f32, old_avg_cpu_usage: f32, drops_pe
     (cpu_decision, drops_decision)
 }
 
-fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: SamplingMultiplier) -> u32 {
+fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: SamplingMultiplier, current_cpu_usage: f32) -> u32 {
+    /* 
+    If nothing or CPU change below is small and below maximum thrshold, decrease the packets to sample
+     */
     match decision {
         SamplingMultiplier::Nothing => current_packets_to_sample,
         SamplingMultiplier::CpuUsageDecrease => {
-            if current_packets_to_sample == 0 {
-                current_packets_to_sample
-            } else if current_packets_to_sample == MAX_SAMPLE {
+            if current_packets_to_sample == MAX_SAMPLE {
                 0
             } else {
-                min(MAX_SAMPLE, current_packets_to_sample * 2)
+                let diff = (CPU_USAGE_THRESHOLD - current_cpu_usage).abs();
+                // let sum = current_cpu_usage + old_avg_cpu_usage;
+                let new_value = (current_packets_to_sample as f32 * 1.0 / (1.0 - diff / 100.0)) as u32; // * (sum / 200.0)))) as u32;
+                println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+                min(MAX_SAMPLE, new_value)
             }
         }
         SamplingMultiplier::CpuUsageIncrease => {
             if current_packets_to_sample == 0 {
                 MAX_SAMPLE
             } else {
-                max(MIN_SAMPLE, current_packets_to_sample / 2)
+                let diff = (CPU_USAGE_THRESHOLD - current_cpu_usage).abs();
+                //let sum = current_cpu_usage + old_avg_cpu_usage;
+                let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32; // * (1.0 - sum / 200.0))) as u32;
+                println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+                max(MIN_SAMPLE, new_value)
             }
         }
         SamplingMultiplier::DroppedPacketsIncrease => max(MIN_SAMPLE, current_packets_to_sample / 3),
@@ -227,7 +227,7 @@ fn main() {
     );
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
-    let mut previous_cpu_usage: f32 = 0.0;
+
     let mut prev_suricata_packets: u64 = 0;
     let mut prev_suricata_drops: u64 = 0;
     let mut drops_percent: f64 = 0.0;
@@ -273,7 +273,7 @@ fn main() {
             break;
         }
 
-        let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, previous_cpu_usage, drops_percent);
+        let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, drops_percent);
         let mut decision = max(cpu_usage_decision, dropped_pkts_decision);
         if decision == SamplingMultiplier::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_THRESHOLD{
             decision = SamplingMultiplier::Nothing;
@@ -281,12 +281,11 @@ fn main() {
         println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Drops by filter {}, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
             avg_cpu_usage, drops_percent, packets_dropped_by_xdp_window, packets_in_previous_window, packets_to_sample, decision);
 
-        packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision);
+        packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision, avg_cpu_usage);
         println!("(Decision) Updated packets_to_sample for the next window: {}", packets_to_sample);
 
         previous_total_packets = total_packets;
         total_filtered += packets_dropped_by_xdp_window;
-        previous_cpu_usage = avg_cpu_usage;
     }
 
     let mut total_packets: u64 = 0;
