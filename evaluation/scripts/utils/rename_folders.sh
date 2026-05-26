@@ -1,3 +1,5 @@
+#!/bin/bash
+
 if [[ $# -ne 3 ]]; then
     echo "Usage: $0 <folder_to_run> <original_name> <new_name>"
     exit 1

@@ -10,25 +10,21 @@
 #include "utils/five_tuple.h"
 
 #define FLOW_WINDOW_SIZE_NS 15000000000 /* 15 seconds in nanoseconds */
+
 #define FLOW_ENTRIES 4100000
 #define ALERT_FLOWS_ENTRIES 100000
 
-const __u64 SCALE = 1000000; 
-
+/* Map to count total packets processed */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
     __type(value, __u64);
     __uint(max_entries, 1);
 } total_packet_count SEC(".maps");
+/* ----------------------------- */
 
-struct {
-    __uint(type, BPF_MAP_TYPE_ARRAY);
-    __type(key, __u32);
-    __type(value, __u64);
-    __uint(max_entries, 1);
-} total_packets_dropped SEC(".maps");
 
+/* Map to store flow information */
 typedef struct __attribute__((__packed__)) {
     __u64 packets;
     __u64 last_seen;
@@ -40,32 +36,30 @@ struct {
     __type(value, flow_info);
     __uint(max_entries, FLOW_ENTRIES); 
 } flow_monitor SEC(".maps");
+/* ----------------------------- */
 
 
-
-typedef struct __attribute__((__packed__)){
-    __u8 first_occurence;
-    __u64 start;
-} alert_value;
-
+/* Map to store alerted flows */
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH); /* Could be another type with a different eviction logic */
     __type(key, five_tuple);
-    __type(value, alert_value);
+    __type(value, __u8);
     __uint(max_entries, ALERT_FLOWS_ENTRIES); 
 } alerted_flows SEC(".maps");
+/* ----------------------------- */
 
-
+/* Map to store sampling values */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
     __type(value, __u32);
     __uint(max_entries, 1);
 } sampling_value SEC(".maps");
+/* ----------------------------- */
 
 
 SEC("xdp")
-int sampling(struct xdp_md *ctx) {
+int nids_sampling(struct xdp_md *ctx) {
     __u64 curr_time = bpf_ktime_get_ns();
     parser_hdr parser = {   .data = (void *)(unsigned long)ctx->data,
                             .data_end = (void *)(unsigned long)ctx->data_end,
@@ -132,11 +126,13 @@ int sampling(struct xdp_md *ctx) {
     
     flow_info *flow = bpf_map_lookup_elem(&flow_monitor, &flow_key);
     if (flow){
-        alert_value *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
+        __u8 *alerted = bpf_map_lookup_elem(&alerted_flows, &flow_key);
         if (curr_time - flow->last_seen >= FLOW_WINDOW_SIZE_NS) {
             flow->packets = 0;
+            /* Remove alerted flow if the flow has expired */
             if (alerted) {
                 bpf_map_delete_elem(&alerted_flows, &flow_key);
+                alerted = NULL;
             }
         }
 
@@ -148,14 +144,9 @@ int sampling(struct xdp_md *ctx) {
         }
 
         __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
-        if (packets_to_sample && *packets_to_sample > 0 && flow->packets > *packets_to_sample){
-            __u64 *dropped = bpf_map_lookup_elem(&total_packets_dropped, &key);
-            if (dropped){
-                __sync_fetch_and_add(dropped, 1);
-            }
+        if (packets_to_sample && *packets_to_sample > 0 && flow->packets > (__u64)(*packets_to_sample)){
             return XDP_DROP;
         }
-        
     }else{
         flow_info new_flow = {.packets = 1, .last_seen = curr_time};
         bpf_map_update_elem(&flow_monitor, &flow_key, &new_flow, BPF_ANY);
@@ -163,5 +154,4 @@ int sampling(struct xdp_md *ctx) {
 
     return XDP_PASS;
 }
-
 char _license[] SEC("license") = "GPL";

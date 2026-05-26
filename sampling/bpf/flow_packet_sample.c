@@ -11,15 +11,19 @@
 #define DEFAULT_PACKETS_TO_SAMPLE 100
 #define DEFAULT_WINDOW_SIZE_NS 15000000000 /* 15 second in nanoseconds */
 
-#define FLOW_ENTRIES 4100000 // 4100000
+#define FLOW_ENTRIES 4100000
 
+/* Map to count total packets processed */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
-    __type(value, __u32);
+    __type(value, __u64);
     __uint(max_entries, 1);
-} counter_map SEC(".maps");
+} total_packet_count SEC(".maps");
+/* ----------------------------- */
 
+
+/* Map to store sampling information */
 typedef struct __attribute__((__packed__)) {
     __u32 packets_to_sample;
     __u64 window_size_ns;
@@ -31,7 +35,10 @@ struct {
     __type(value, sampler_data);
     __uint(max_entries, 1);
 }sampler_map SEC(".maps");
+/* ----------------------------- */
 
+
+/* Map to store flow information */
 typedef struct __attribute__((__packed__)){
     __u8 saddr[16]; 
     __u8 daddr[16];
@@ -41,7 +48,7 @@ typedef struct __attribute__((__packed__)){
 }five_tuple;
 
 typedef struct __attribute__((__packed__)) {
-    __u32 packets;
+    __u64 packets;
     __u64 last_seen;
 }flow_info;
 
@@ -51,6 +58,8 @@ struct {
     __type(value, flow_info);
     __uint(max_entries, FLOW_ENTRIES);
 }flow_monitor SEC(".maps");
+/* ----------------------------- */
+
 
 SEC("xdp")
 int sample(struct xdp_md *ctx) {
@@ -60,7 +69,7 @@ int sample(struct xdp_md *ctx) {
                             .head = (void *)(unsigned long)ctx->data };
     
     __u32 key = 0;
-    __u32 *counter = bpf_map_lookup_elem(&counter_map, &key);
+    __u64 *counter = bpf_map_lookup_elem(&total_packet_count, &key);
     if (counter){
         __sync_fetch_and_add(counter, 1);
     }
@@ -141,15 +150,12 @@ int sample(struct xdp_md *ctx) {
         flow->packets++;
         flow->last_seen = curr_time;
 
-        if (flow->packets <= sampler->packets_to_sample) {
+        if (flow->packets > (__u64)sampler->packets_to_sample) {
             //flow->last_seen = curr_time;
-            return XDP_PASS;
+            return XDP_DROP;
         }
-
-        return XDP_DROP;
     }
 
     return XDP_PASS; // Flow not monitored, pass it
 }
-
 char _license[] SEC("license") = "GPL";

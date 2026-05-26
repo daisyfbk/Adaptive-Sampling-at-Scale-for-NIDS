@@ -1,13 +1,13 @@
-use std::{collections::HashSet, io::{BufRead, BufReader}};
+use std::io::{BufRead, BufReader};
 use sysinfo::System;
 
 use std::fs::File;
 use std::path::Path;
 
-use libbpf_rs::{MapCore, MapImpl};
-
+use libbpf_rs::MapCore;
 use notify::{RecommendedWatcher, Watcher, RecursiveMode, Config};
 
+/* Read Suricata "stats.log" and compute packets drop percentage from "capture.kernel_packets" and "capture.kernel_drops" */
 pub fn monitor_dropped_pkts_suricata(
     suricata_folder: &str, 
     prev_packet_count: u64, 
@@ -60,6 +60,7 @@ pub fn monitor_dropped_pkts_suricata(
     return Err("Failed to read Suricata stats. Dropped packet percentage is not used to change sampling behaviour".into());
 }
 
+/* Get the average CPU usage for the specified range of cores */
 pub fn monitor_cpus(system: &mut System, start_core: u8, end_core: u8) -> Vec<f32> {
     system.refresh_cpu_usage();
 
@@ -95,6 +96,7 @@ impl FiveTuple {
 }
 
 
+/* Convert IP address string to 16-byte array (as required by the eBPF map) */
 fn parse_ip_address(ip_str: &str) -> [u8; 16] {
     let mut ip_bytes = [0u8; 16];
     if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
@@ -119,6 +121,7 @@ fn protocol_string_to_u8(protocol: &str) -> u8 {
     }
 }
 
+/* Read Suricata "fast.log" and extract the five-tuple from each alert line. Keep track of the last line read */
 fn get_alerts_five_tuple(line: &str) -> Result<FiveTuple, Box<dyn std::error::Error>> {
     let split_line: Vec<&str> = line.split(' ').collect(); 
     let last_pos = split_line.len() - 1;
@@ -144,26 +147,8 @@ fn get_alerts_five_tuple(line: &str) -> Result<FiveTuple, Box<dyn std::error::Er
     return Ok(five_tuple);
 }
 
-fn update_map(map: &MapImpl, alert_five_tuple: &FiveTuple, local_alerted_flows: &mut HashSet<FiveTuple>) {
-    let mut flow_start = 0;
-    if let Ok(Some(entry)) = map.lookup(&alert_five_tuple.to_bytes(), libbpf_rs::MapFlags::ANY) {
-        flow_start = u64::from_le_bytes(entry[1..9].try_into().unwrap());
-    } else {
-        if local_alerted_flows.contains(&alert_five_tuple){
-            local_alerted_flows.remove(&alert_five_tuple);
-        }
-    }
 
-    if !local_alerted_flows.contains(&alert_five_tuple) {
-        local_alerted_flows.insert(alert_five_tuple.clone());
-    }
-
-    let mut config = Vec::new();
-    config.extend_from_slice(&1u8.to_le_bytes());
-    config.extend_from_slice(&flow_start.to_le_bytes());
-    map.update(&alert_five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
-}
-
+/* When Suricata "fast.log" is modified (new alert), update the BPF map with the alerted flows */
 pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Object) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "alerted_flows") {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -180,17 +165,18 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
 
         println!("Watching {:?} for changes...", path);
 
-        let mut local_alerted_flows = HashSet::<FiveTuple>::new();
         let mut lines_to_skip = 0;
         for result in rx {
             if let Ok(event) = result {
                 if event.kind.is_modify() {
-                if let Ok(file) = File::open(&path_str) { 
+                    if let Ok(file) = File::open(&path_str) { 
                         let file = BufReader::new(file);
                         let mut lines_read = 0;
                         file.lines().skip(lines_to_skip).filter_map(|line| line.ok()).for_each(|line| {
                             if let Ok(alert_five_tuple) = get_alerts_five_tuple(&line) {
-                                update_map(&map, &alert_five_tuple, &mut local_alerted_flows);
+                                let mut config = Vec::new();
+                                config.extend_from_slice(&1u8.to_le_bytes());
+                                map.update(&alert_five_tuple.to_bytes(), &config, libbpf_rs::MapFlags::ANY).expect("Failed to update BPF map");
                             }else{
                                 eprintln!("Failed to parse alert line: {}", line);
                             }
@@ -205,6 +191,6 @@ pub fn monitor_suricata_alerts(suricata_folder: &str, bpf_object: &libbpf_rs::Ob
         }
         Ok(())
     } else {
-        Err("Failed to find BPF map `alerted_flows`. Alerts are not used to change sampling behaviour".into())
+        Err("Failed to find eBPF map `alerted_flows`. Alerts are not used to change sampling behaviour".into())
     }
 }

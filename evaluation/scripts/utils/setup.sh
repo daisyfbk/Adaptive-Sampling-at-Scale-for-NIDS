@@ -1,3 +1,5 @@
+#!/bin/bash
+
 trex_config_file=/etc/trex_cfg.yaml
 
 if [ "$#" -ne 3 ]; then

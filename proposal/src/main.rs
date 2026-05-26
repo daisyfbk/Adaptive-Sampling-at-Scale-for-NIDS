@@ -36,8 +36,6 @@ struct Args {
     suricata_folder: String,
     #[arg(short, long, required = true, help = "Suricata cores range (e.g., 16-32 or 16,32)")]
     cores_range: String,
-    #[arg(short, long, required = false, default_value = "hashmap", help = "Sampling type: hashmap or countmin")]
-    monitoring_type: Option<String>,
     #[arg(long, required = false, action, help = "File path to save flow sizes")]
     save_flow_sizes: bool,
 }
@@ -47,7 +45,6 @@ struct ParsedArgs {
     suricata_folder: String,
     cores_start: u8,
     cores_end: u8,
-    program: String,
     save_flow_sizes: bool,
 }
 
@@ -72,16 +69,13 @@ fn process_args() -> ParsedArgs {
     println!("  Interface: {} (index: {})", if_name.to_str().unwrap(), if_index);
     println!("  Suricata folder: {}", args.suricata_folder);
     println!("  Cores range: {}", args.cores_range);
-    println!("  Monitoring type: {}", args.monitoring_type.clone().unwrap_or_else(|| "hashmap".to_string()));
     println!("  Save flow sizes: {}", args.save_flow_sizes);
-    println!("----------------------------------------------------------------------------------------------");
 
     return ParsedArgs {
         if_index,
         suricata_folder: args.suricata_folder,
         cores_start: start_core,
         cores_end: end_core,
-        program: args.monitoring_type.unwrap_or_else(|| "hashmap".to_string()),
         save_flow_sizes: args.save_flow_sizes,
     };
 }
@@ -94,6 +88,7 @@ fn update_sampling_value(bpf_object: &libbpf_rs::Object, packets_to_sample: u32)
     }
 }
 
+/* Read packet count from a BPF map "map_name" that contains a single u64 value */
 fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u64> {
     if let Some(map) = bpf_object.maps().find(|x| x.name() == map_name) {
         if let Ok(Some(value)) = map.lookup(&0u32.to_le_bytes(), libbpf_rs::MapFlags::ANY) {
@@ -107,56 +102,65 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
     None
 }
 
-fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (SamplingMultiplier, SamplingMultiplier) {
-    let cpu_decision = if avg_cpu_usage > CPU_USAGE_THRESHOLD {
-        SamplingMultiplier::CpuUsageIncrease
-    } else if avg_cpu_usage < CPU_USAGE_THRESHOLD {
-        SamplingMultiplier::CpuUsageDecrease
+/*  Based on the average CPU usage and drops percentage, decide the next action.
+
+    CPU_USAGE_LIMIT indicates the threshold when Suricata is under the right amount of load
+    - The program either should increase the sampling value (send more packets) or decrease it (send fewer packets) to reach that CPU usage 
+
+    DROPPED_PACKETS_INCREASE_THRESHOLD indicates the percentage (really small <1%) of dropped packets that should trigger an increase in sampling value, as it may indicate that Suricata is not seeing enough traffic to detect the attacks.
+*/
+fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (Decision, Decision) {
+    let cpu_decision = if avg_cpu_usage > CPU_USAGE_LIMIT {
+        Decision::CpuUsageIncrease
+    } else if avg_cpu_usage < CPU_USAGE_LIMIT {
+        Decision::CpuUsageDecrease
     } else {
-        SamplingMultiplier::Nothing
+        Decision::Nothing
     };
 
     let drops_decision = if drops_percent > DROPPED_PACKETS_INCREASE_THRESHOLD {
-        SamplingMultiplier::DroppedPacketsIncrease
+        Decision::DroppedPacketsIncrease
     } else {
-        SamplingMultiplier::Nothing
+        Decision::Nothing
     };
 
     (cpu_decision, drops_decision)
 }
 
-fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: SamplingMultiplier, current_cpu_usage: f32) -> u32 {
-    /* 
-    If nothing or CPU change below is small and below maximum thrshold, decrease the packets to sample
-     */
+/*  Based on the decision, compute the next packets_to_sample value
+    - Nothing, keep the same value
+    - CPU usage decrease, increase the sampling value (more packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more increase)
+    - CPU usage increase, decrease the sampling value (fewer packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more decrease)
+    - Dropped packets increase, increase the sampling value by a factor of 3, reducing the number of packets significantly
+*/
+fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: Decision, current_cpu_usage: f32) -> u32 {
     match decision {
-        SamplingMultiplier::Nothing => current_packets_to_sample,
-        SamplingMultiplier::CpuUsageDecrease => {
+        Decision::Nothing => current_packets_to_sample,
+        Decision::CpuUsageDecrease => {
             if current_packets_to_sample == MAX_SAMPLE {
                 0
             } else {
-                let diff = (CPU_USAGE_THRESHOLD - current_cpu_usage).abs();
-                // let sum = current_cpu_usage + old_avg_cpu_usage;
+                let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
                 let new_value = (current_packets_to_sample as f32 * 1.0 / (1.0 - diff / 100.0)) as u32; // * (sum / 200.0)))) as u32;
                 println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
                 min(MAX_SAMPLE, new_value)
             }
         }
-        SamplingMultiplier::CpuUsageIncrease => {
+        Decision::CpuUsageIncrease => {
             if current_packets_to_sample == 0 {
                 MAX_SAMPLE
             } else {
-                let diff = (CPU_USAGE_THRESHOLD - current_cpu_usage).abs();
-                //let sum = current_cpu_usage + old_avg_cpu_usage;
+                let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
                 let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32; // * (1.0 - sum / 200.0))) as u32;
                 println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
                 max(MIN_SAMPLE, new_value)
             }
         }
-        SamplingMultiplier::DroppedPacketsIncrease => max(MIN_SAMPLE, current_packets_to_sample / 3),
+        Decision::DroppedPacketsIncrease => max(MIN_SAMPLE, current_packets_to_sample / 3),
     }
 }
 
+/* Debugging function */
 fn save_flow_sizes(bpf_object: &libbpf_rs::Object, output_filepath: &str) {
     let path = Path::new(output_filepath);
     let file = File::create(&path).expect("Failed to create output file");
@@ -181,8 +185,9 @@ fn save_flow_sizes(bpf_object: &libbpf_rs::Object, output_filepath: &str) {
 fn main() {
     let args = process_args();
     
-    let ebpf_file_path = format!("{}/bpf/{}_monitor.c", env!("CARGO_MANIFEST_DIR"), args.program);
-    println!("Loading eBPF program from: {}", ebpf_file_path);
+    /* Find eBPF program and load it */
+    let ebpf_file_path = format!("{}/bpf/nids_sampling.c", env!("CARGO_MANIFEST_DIR"));
+    println!("\nLoading eBPF program from: {}", ebpf_file_path);
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let bpf_object = Arc::new(
         libbpf_rs::ObjectBuilder::default()
@@ -191,12 +196,10 @@ fn main() {
             .load()
             .unwrap(),
     );
-    let prog_name = format!("sampling");
-    let prog = bpf_object
-        .progs_mut()
-        .find(|x| x.name() == prog_name.as_str())
-        .expect(&format!("Failed to find program `{}`", prog_name));
+    let prog_name = format!("nids_sampling");
+    let prog = bpf_object.progs_mut().find(|x| x.name() == prog_name.as_str()).expect(&format!("Failed to find program `{}`", prog_name));
 
+    /* Attach XDP program with DRV_MODE */
     let xdp_flags = XdpFlags::DRV_MODE;
     let xdp_prog = Xdp::new(prog.as_fd());
     if let Err(e) = xdp_prog.attach(
@@ -206,6 +209,7 @@ fn main() {
         panic!("Failed to attach XDP program: {}", e);
     }
 
+    /* Create CTRL-C handler */
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
     ctrlc::set_handler(move || {
@@ -214,6 +218,7 @@ fn main() {
     })
     .expect("Error setting Ctrl-C handler");
 
+    /* Monitor Suricata alerts */
     let suricata_folder_clone = &args.suricata_folder.clone();
     let bpf_object_cl = bpf_object.clone();
     let _monitor_alerts = thread::spawn(move || {
@@ -227,18 +232,18 @@ fn main() {
     );
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
+    let mut packets_to_sample = STARTING_SAMPLE;
 
     let mut prev_suricata_packets: u64 = 0;
     let mut prev_suricata_drops: u64 = 0;
     let mut drops_percent: f64 = 0.0;
-    let mut packets_to_sample = STARTING_SAMPLE;
 
     let mut total_packets: u64 = 0;
     let mut previous_total_packets: u64 = 0;
 
-    let mut total_filtered: u64 = 0;
-
     println!("Running XDP program. Press CTRL-C to gracefully stop it\n");
+    println!("***************************************************************************************");
+
     while running.load(Ordering::SeqCst) {
         update_sampling_value(&bpf_object, packets_to_sample);
 
@@ -250,7 +255,6 @@ fn main() {
             total_packets = current_total_packets;
         }
         let packets_in_previous_window = total_packets.saturating_sub(previous_total_packets);
-        let packets_dropped_by_xdp_window = read_packet_count(&bpf_object, "total_packets_dropped").unwrap_or(0) - total_filtered;
 
         if packets_in_previous_window == 0 {
             println!("(Info) No packets observed in the previous window. Skipping monitoring and decision process for this window.");
@@ -275,17 +279,18 @@ fn main() {
 
         let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, drops_percent);
         let mut decision = max(cpu_usage_decision, dropped_pkts_decision);
-        if decision == SamplingMultiplier::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_THRESHOLD{
-            decision = SamplingMultiplier::Nothing;
+        
+        /* If the CPU usage is decreasing AND we are already at the maximum sample rate (a lot of packets being sent)), but the CPU usage is above the limit, do nothing instead of stopping the sampling altogether */
+        if decision == Decision::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_LIMIT{
+            decision = Decision::Nothing;
         }
-        println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Drops by filter {}, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
-            avg_cpu_usage, drops_percent, packets_dropped_by_xdp_window, packets_in_previous_window, packets_to_sample, decision);
+        println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
+            avg_cpu_usage, drops_percent, packets_in_previous_window, packets_to_sample, decision);
 
         packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision, avg_cpu_usage);
         println!("(Decision) Updated packets_to_sample for the next window: {}", packets_to_sample);
 
         previous_total_packets = total_packets;
-        total_filtered += packets_dropped_by_xdp_window;
     }
 
     let mut total_packets: u64 = 0;
@@ -303,7 +308,8 @@ fn main() {
         save_flow_sizes(&bpf_object, &output_filepath);
     }
     
-    println!("(Info) Timestamp {} - Ending program and detaching XDP. Total packets observed: {}", chrono::Utc::now().timestamp_millis(), total_packets);
+    println!("***************************************************************************************");
+    println!("Ending program and detaching XDP. Total packets observed: {}", total_packets);
     /* Detach the XDP code from the interface because it by default outlives the user plane program  */
     if let Err(e) = xdp_prog.detach(
         args.if_index.try_into().expect("Failed converting to i32"),

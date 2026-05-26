@@ -93,16 +93,6 @@ fn main() {
         panic!("Unsupported sampling strategy: {}", sampling_name);
     }
 
-    let map_name = "counter_map";
-    if let Some(map) = bpf_object.maps_mut().find(|x| x.name() == map_name) {
-        let mut value = vec![];
-        value.extend_from_slice(&0u32.to_le_bytes());
-        let key_bytes = (0u32).to_le_bytes();
-            if let Err(e) = map.update(&key_bytes, &value, libbpf_rs::MapFlags::ANY)  {
-                eprintln!("Failed to update map: {}", e);
-            }
-    }
-
     /* Get the eBPF function/program from the eBPF source code */
     let prog_name = "sample";
     let prog = bpf_object.progs_mut().find(|x| x.name() == prog_name).
@@ -127,20 +117,20 @@ fn main() {
     println!("Press CTRC-C to gracefully stop it\n");
     
     /* Loop until CTRL-C  */
-    while running.load(Ordering::SeqCst){
-    }
+    while running.load(Ordering::SeqCst){}
 
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "counter_map") {
+    if let Some(map) = bpf_object.maps().find(|x| x.name() == "total_packet_count") {
         if let Ok(value) = map.lookup(&0u32.to_le_bytes(), libbpf_rs::MapFlags::ANY) {
             let value = value.unwrap();
-            if value.is_empty() == false && value.len() >= 4 {
-                let packet_count = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+            if value.is_empty() == false && value.len() >= 8 {
+                let packet_count = u64::from_le_bytes([value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7]]);
                 println!("\nTotal packets processed: {}", packet_count);
             } else {
-                println!("\nFailed to read packet count from counter_map");
+                println!("\nFailed to read packet count from total_packet_count");
             }
         }
     }
+    
     /* Print flow_monitor map entries */
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
         let mut entries = Vec::new();
