@@ -268,7 +268,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_", 1)
             strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
         
-    return strategies[:10], strategies_names[:10]
+    return strategies[:9], strategies_names[:9]
 
 def __mean_std(values):
     if not values:
@@ -712,12 +712,12 @@ def main():
     parsed_results = parse_folders(args.input_folder)
     save_json_results(parsed_results, args.output_folder)
 
-    # plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
-    # plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
-    # plot_alerts_vs_baseline(parsed_results, args.output_folder)
-    # plot_cpu_usage(parsed_results, args.output_folder)
+    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
+    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    plot_alerts_vs_baseline(parsed_results, args.output_folder)
+    plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder, "flow_sampling")
-    # plot_heatmap_sampling(parsed_results, args.output_folder, "proposal")
+    plot_heatmap_sampling(parsed_results, args.output_folder, "proposal")
 
     # alerts_appearing_after_others = 0
     # for flow_key, signatures in parsed_results["baseline"]["alerts"].items():

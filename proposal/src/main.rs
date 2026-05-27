@@ -5,10 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
-use std::fs::File;
-use std::io::Write;
-use std::path::Path;
-
 use libbpf_rs::MapCore;
 use libbpf_rs::Xdp;
 use libbpf_rs::XdpFlags;
@@ -36,8 +32,6 @@ struct Args {
     suricata_folder: String,
     #[arg(short, long, required = true, help = "Suricata cores range (e.g., 16-32 or 16,32)")]
     cores_range: String,
-    #[arg(long, required = false, action, help = "File path to save flow sizes")]
-    save_flow_sizes: bool,
 }
 
 struct ParsedArgs {
@@ -45,7 +39,6 @@ struct ParsedArgs {
     suricata_folder: String,
     cores_start: u8,
     cores_end: u8,
-    save_flow_sizes: bool,
 }
 
 fn process_args() -> ParsedArgs {
@@ -69,14 +62,12 @@ fn process_args() -> ParsedArgs {
     println!("  Interface: {} (index: {})", if_name.to_str().unwrap(), if_index);
     println!("  Suricata folder: {}", args.suricata_folder);
     println!("  Cores range: {}", args.cores_range);
-    println!("  Save flow sizes: {}", args.save_flow_sizes);
 
     return ParsedArgs {
         if_index,
         suricata_folder: args.suricata_folder,
         cores_start: start_core,
         cores_end: end_core,
-        save_flow_sizes: args.save_flow_sizes,
     };
 }
 
@@ -160,28 +151,6 @@ fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision
     }
 }
 
-/* Debugging function */
-fn save_flow_sizes(bpf_object: &libbpf_rs::Object, output_filepath: &str) {
-    let path = Path::new(output_filepath);
-    let file = File::create(&path).expect("Failed to create output file");
-    let mut buffer = std::io::BufWriter::new(file);
-
-    let mut flow_sizes: Vec<u64> = Vec::new();
-    if let Some(map) = bpf_object.maps().find(|x| x.name() == "flow_monitor") {
-        for key in map.keys() {
-            if let Ok(value) = map.lookup(&key, libbpf_rs::MapFlags::ANY) {
-                let value = value.unwrap();
-                if value.is_empty() == false && value.len() >= 12 {
-                    let packets = u64::from_le_bytes([value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7]]);
-                    flow_sizes.push(packets);
-                    writeln!(buffer, "{}", packets).expect("Failed to write to output file");
-                }
-            }
-        }
-    } 
-    buffer.flush().expect("Failed to flush buffer");
-}
-
 fn main() {
     let args = process_args();
     
@@ -247,7 +216,7 @@ fn main() {
     while running.load(Ordering::SeqCst) {
         update_sampling_value(&bpf_object, packets_to_sample);
 
-        thread::sleep(std::time::Duration::from_millis(CPU_MONITORING_INTERVAL)); 
+        thread::sleep(std::time::Duration::from_millis(MONITORING_INTERVAL)); 
 
         println!("\n----------------------------------------------------------------------------------------------");
         println!("(Info) Timestamp {} - Starting new monitoring window", chrono::Utc::now().timestamp_millis());
@@ -303,12 +272,7 @@ fn main() {
         }
     }
 
-    if args.save_flow_sizes {
-        let output_filepath = format!("{}/flow_sizes.txt", suricata_folder_clone);
-        save_flow_sizes(&bpf_object, &output_filepath);
-    }
-    
-    println!("***************************************************************************************");
+    println!("\n***************************************************************************************");
     println!("Ending program and detaching XDP. Total packets observed: {}", total_packets);
     /* Detach the XDP code from the interface because it by default outlives the user plane program  */
     if let Err(e) = xdp_prog.detach(

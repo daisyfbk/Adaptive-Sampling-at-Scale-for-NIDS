@@ -5,14 +5,17 @@ import matplotlib.pyplot as plt
 
 def read_flows(filename):
     packets = []
+    bytes = []
     
     with open(filename, 'r') as f:
         for line in f:
             line = line.strip()
-            if line:
-                packets.append(int(line))
+            split_line = line.split(',')
+            if split_line:
+                packets.append(int(split_line[0].strip()))
+                bytes.append(int(split_line[1].strip()))
     
-    return packets
+    return packets, bytes
 
 def plot_cdf(packets, output_file):
     fig, ax1 = plt.subplots(1, 1, figsize=(6, 5))
@@ -44,7 +47,7 @@ if __name__ == '__main__':
     parser.add_argument('-o', '--output_folder', help='Output folder for the plot', default='cdf_plot.png', required=True)
     args = parser.parse_args()
 
-    packets = read_flows(args.input_file)
+    packets, _ = read_flows(args.input_file)
 
     os.makedirs(args.output_folder, exist_ok=True)
     output_file = args.output_folder + "/CDF_" + os.path.basename(args.input_file).replace(".txt", "") + ".png"

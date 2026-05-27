@@ -2,7 +2,7 @@
 
 if [ "$#" -ne 2 ]; then
     echo "Usage: $0 <mode> <output_folder>"
-    echo "  mode: no_background | complex | normal | equal"
+    echo "  mode: no_background | normal"
     echo "  output_folder: path to the output folder"
     exit 1
 fi
@@ -10,8 +10,8 @@ fi
 mode=$1
 output_folder=$2
 
-if [[ "$mode" != "no_background" && "$mode" != "complex" && "$mode" != "normal" && "$mode" != "equal" ]]; then
-    echo "Invalid mode: $mode. Must be one of: no_background, complex, normal, equal"
+if [[ "$mode" != "no_background" && "$mode" != "normal" ]]; then
+    echo "Invalid mode: $mode. Must be one of: no_background or normal"
     exit 1
 fi
 
@@ -26,7 +26,9 @@ tcpreplay_cores="1-4"
 trex_cores="2-7"
 
 trex_folder="/opt/trex/v3.08/"
-pcaps_folder="~/trex_code/new_pcaps/"
+trex_experiments_folder="~/trex_code/"
+# trex_output_folder="~/trex_code/out/"
+# pcaps_folder="~/trex_code/new_pcaps/"
 
 ### "Suricata" side settings where suricata runs
 suricata_interface="ens1f0np0"
@@ -43,7 +45,7 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8) #16 32)
+suricata_threads=(8)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
@@ -52,7 +54,7 @@ loops=5
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_AGH.txt 35"  "4000000_BRAS.txt 10" "4000000_CICIDS2017_Monday.txt 20")  # "4000000_AGH.txt 35"  "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_CICIDS2017_Monday.txt 20")  # "4000000_BRAS.txt 10"  "4000000_AGH.txt 35"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -63,6 +65,7 @@ for packets in "${flow_packet_sample_n[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
+
 queue_packet_sample_configs=("20" "2")
 
 proposal_cpu_thresholds=("70.0" "80.0")
@@ -86,9 +89,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            # if [[ $sampling_mode != *"flow"* ]]; then
-            #     continue
-            # fi
+            if [[ $sampling_mode != *"proposal"* ]]; then
+                continue
+            fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")
@@ -120,8 +123,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 elif [[ $sampling_mode == "proposal" ]]; then
                     read -r threshold interval <<< "$sample_config"
                     echo "Updating proposal config: CPU threshold=$threshold, monitoring interval=$interval"
-                    sed -i "s/CPU_USAGE_THRESHOLD: f32 =.*/CPU_USAGE_THRESHOLD: f32 =  $threshold;/" $sampling_config_file
-                    sed -i "s/CPU_MONITORING_INTERVAL: u64 =.*/CPU_MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
+                    sed -i "s/CPU_USAGE_LIMIT: f32 =.*/CPU_USAGE_LIMIT: f32 =  $threshold;/" $sampling_config_file
+                    sed -i "s/MONITORING_INTERVAL: u64 =.*/MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
                 fi
 
                 for i in $(seq 1 $loops); do
@@ -170,11 +173,13 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Sending Traffic with TCPReplay..."
                     time_to_send_pcaps=50
                     time_to_wait_pcaps=15
+                    # AGH takes longer for TREX to start sending, so we set a longer waiting time for the pcaps to be sent
                     if [[ "$flows_file" == *"AGH"* ]]; then
                         time_to_wait_pcaps=35
                     fi
-                    ssh $tx_host@$tx_ip "rm -f ~/trex_code/out/*"
-                    ssh $tx_host@$tx_ip "bash ~/trex_code/tcpreplay_multi_pcaps.sh $pcaps_folder $tx_interface $time_to_wait_pcaps $time_to_send_pcaps ~/trex_code/out/" &
+                    ssh $tx_host@$tx_ip "mkdir -p $trex_experiments_folder/out/"
+                    ssh $tx_host@$tx_ip "rm -f $trex_experiments_folder/out/*"
+                    ssh $tx_host@$tx_ip "bash $trex_experiments_folder/tcpreplay_multi_pcaps.sh $trex_experiments_folder/new_pcaps/ $tx_interface $time_to_wait_pcaps $time_to_send_pcaps $trex_experiments_folder/out/" &
                     tcpreplay_pid=$!
 
                     # --- Mode-specific traffic generation and monitoring ---
@@ -182,11 +187,11 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 ~/trex_code/etc/trex/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l ~/trex_code/out/trex.log"
+                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/etc/trex/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
                     fi
                     
                     wait $tcpreplay_pid
-                    scp $tx_host@$tx_ip:"~/trex_code/out/*" "$output_folder_final"
+                    scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
 
                     # --- Cleanup ---
                     echo "Finished sending traffic"
@@ -196,10 +201,10 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         suricata_pid=$(cat /usr/local/var/run/suricata.pid)
                         while [ -e /proc/$suricata_pid ]
                         do
-                            echo "Process: $suricata_pid is still running"
+                            echo "Suricata: $suricata_pid is still running"
                             sleep 2
                         done
-                        echo "Process $suricata_pid has finished"
+                        echo "Suricata $suricata_pid has finished"
                         if [[ -f /usr/local/var/run/suricata.pid ]]; then
                             sudo rm /usr/local/var/run/suricata.pid
                         fi
@@ -216,10 +221,10 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sudo kill -INT $sampling_pid
                         while [ -e /proc/$sampling_pid ]
                         do
-                            echo "Process: $sampling_pid is still running"
+                            echo "Sampling process: $sampling_pid is still running"
                             sleep 2
                         done
-                        echo "Process $sampling_pid has finished"
+                        echo "Sampling process $sampling_pid has finished"
                     fi
 
                     echo "Waiting for monitor to finish..."

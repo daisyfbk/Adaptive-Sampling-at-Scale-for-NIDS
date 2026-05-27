@@ -1,4 +1,4 @@
-pub const CPU_MONITORING_INTERVAL: u64 =  125;
+pub const MONITORING_INTERVAL: u64 =  250;
 pub const CPU_USAGE_LIMIT: f32 =  80.0;
 
 pub const DROPPED_PACKETS_INCREASE_THRESHOLD: f64 = 1.0; // Percentage of dropped packets to trigger increase in sampling
