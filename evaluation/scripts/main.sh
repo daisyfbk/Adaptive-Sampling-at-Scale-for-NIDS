@@ -43,7 +43,7 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8)
+suricata_threads=(8 16)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
@@ -52,7 +52,7 @@ loops=5
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10" "4000000_AGH.txt 35")  #"4000000_CICIDS2017_Monday.txt 20" "4000000_BRAS.txt 10" "4000000_AGH.txt 35"
+flows_file_configs=("4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -63,11 +63,11 @@ for packets in "${flow_packet_sample_n[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
     done
 done
-flow_packet_sample_configs=("100 70")
+
 queue_packet_sample_configs=("20" "2")
 
-proposal_cpu_thresholds=("70.0" "80.0")
-proposal_monitoring_iterval_ms=("500" "250" "125")
+proposal_cpu_thresholds=("65.0") # "75.0" "70.0" "65.0"
+proposal_monitoring_iterval_ms=("250")
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -150,7 +150,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     if [[ $sampling_mode != *"proposal"* && -v sampling_config_file ]]; then
                         cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
                         # --save-flow-sizes $output_folder_final
-                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file --save-flow-sizes $output_folder_final > "$output_folder_final"/sampling.log 2>&1 &
+                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* && -v sampling_config_file ]]; then
                         echo $proposal_folder

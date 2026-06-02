@@ -148,6 +148,8 @@ def process_baseline(input_folder, parsed_results):
             "unique_alerts": unique_alerts,
             "unique_signatures": unique_signatures
         }
+
+        print("Baseline - Packets:", packets, "Alerts:", alerts_count, "Unique Alerts:", len(unique_alerts), "Unique Signatures:", len(unique_signatures))
         parsed_results[strategy] = result_loop
 
 def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=None):
@@ -242,11 +244,12 @@ def get_strategies_and_names(parsed_results, cores):
             0 if s == "no_sampling" else
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
-            3 if "flow_packet_sample_1000_15" in s else
-            4 if "flow_packet_sample_500_15" in s else
+            3 if "flow_packet_sample_1000_" in s else
+            4 if "flow_packet_sample_500_" in s else
             5 if "flow_packet_sample_50_" in s else
-            6 if "flow_packet_sample_10_" in s else
-            7 if "proposal_70_250" in s else 8
+            6 if "flow_packet_sample_25_" in s else
+            7 if "flow_packet_sample_10_" in s else
+            8 if "proposal_65.0_250" in s else 9
         )
     )
 
@@ -266,9 +269,9 @@ def get_strategies_and_names(parsed_results, cores):
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
-            strategies_names.append(strategy)
+            strategies_names.append("proposal")
         
-    return strategies[:10], strategies_names[:10]
+    return strategies[:14], strategies_names[:14]
 
 def __mean_std(values):
     if not values:
@@ -471,7 +474,6 @@ def plot_alerts_vs_baseline(parsed_results, output_folder):
             continue
 
         strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
-        print(strategies_names)
         x = np.arange(len(strategies))
 
         total_alerts_pct, total_alerts_std = [], []
@@ -509,7 +511,6 @@ def plot_alerts_vs_baseline(parsed_results, output_folder):
         ax.errorbar(x, unique_alerts_pct, yerr=unique_alerts_std, marker="s", linewidth=2.2, color="#4e79a7", capsize=4, label="Unique Alerts (Mean)")
         ax.plot(x, unique_signatures_mode_pct, marker="^", linewidth=2.2, color="#59a14f", label="Unique Signatures (Mode)")
 
-        print(unique_alerts_pct, unique_signatures_mode_pct)
         ax.set_xlabel("Strategies")
         ax.set_ylabel("Compared to Baseline (%)")
         ax.set_title(f"Alert Metrics vs Baseline - Cores: {cores}")

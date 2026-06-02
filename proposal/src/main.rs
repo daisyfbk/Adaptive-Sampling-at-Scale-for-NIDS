@@ -1,5 +1,4 @@
 use std::cmp::{min,max};
-use std::u32::MIN;
 use std::{fs, u64};
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,20 +138,20 @@ fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision
             }
         }
         Decision::CpuUsageIncrease => {
-            if current_packets_to_sample == 0 {
-                MAX_SAMPLE
-            } else {
-                let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-                let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32; // * (1.0 - sum / 200.0))) as u32;
-                println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
-                max(MIN_SAMPLE, new_value)
-            }
+            let actual_packets_to_sample = if current_packets_to_sample == 0 { MAX_SAMPLE } else { current_packets_to_sample };
+            
+            let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
+            let new_value = (actual_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32; // * (1.0 - sum / 200.0))) as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+            max(MIN_SAMPLE, new_value)
         }
         Decision::DroppedPacketsIncrease => {
+            let actual_packets_to_sample = if current_packets_to_sample == 0 { MAX_SAMPLE } else { current_packets_to_sample };
+         
             let diff = (DROPPED_PACKETS_INCREASE_THRESHOLD as f32 - current_cpu_usage).abs();
-            let  new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0).powi(2)) as u32;
-            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
-            max(MIN_SAMPLE, new_value)
+            let  new_value = (actual_packets_to_sample as f32 * (1.0 - diff / 100.0).powi(2)) as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0).powi(2), diff, current_packets_to_sample, new_value);
+            max(MIN_SAMPLE, new_value)//max(MIN_SAMPLE, current_packets_to_sample/3)
         }
     }
 }
@@ -258,6 +257,7 @@ fn main() {
         /* If the CPU usage is decreasing AND we are already at the maximum sample rate (a lot of packets being sent)), but the CPU usage is above the limit, do nothing instead of stopping the sampling altogether */
         if decision == Decision::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_LIMIT{
             decision = Decision::Nothing;
+            println!("Change to nothing, is it even entering???");
         }
         println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
             avg_cpu_usage, drops_percent, packets_in_previous_window, packets_to_sample, decision);

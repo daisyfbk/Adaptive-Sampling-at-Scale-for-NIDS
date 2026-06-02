@@ -1,11 +1,11 @@
-pub const MONITORING_INTERVAL: u64 =  500;
-pub const CPU_USAGE_LIMIT: f32 =  70.0;
+pub const MONITORING_INTERVAL: u64 =  250;
+pub const CPU_USAGE_LIMIT: f32 =  65.0;
 
 pub const DROPPED_PACKETS_INCREASE_THRESHOLD: f64 = 1.0; // Percentage of dropped packets to trigger increase in sampling
 
 pub const STARTING_SAMPLE: u32 = 100; // Initial number of packets to sample
 pub const MIN_SAMPLE : u32 = 10;
-pub const MAX_SAMPLE : u32 = 2000;
+pub const MAX_SAMPLE : u32 = 4000;
 
 #[derive(Eq, PartialEq, Ord, PartialOrd, Clone, Copy, Debug)]
 pub enum Decision {
