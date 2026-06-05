@@ -52,7 +52,7 @@ loops=5
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -66,8 +66,8 @@ done
 
 queue_packet_sample_configs=("20" "2")
 
-proposal_cpu_thresholds=("65.0") # "75.0" "70.0" "65.0"
-proposal_monitoring_iterval_ms=("250")
+proposal_cpu_thresholds=("75.0" "70.0" "65.0") # "75.0" "70.0" "65.0"
+proposal_monitoring_iterval_ms=("250" "500" "1000") # "250" "500" "1000"
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")

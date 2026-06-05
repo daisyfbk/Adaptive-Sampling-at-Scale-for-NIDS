@@ -98,9 +98,9 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
     CPU_USAGE_LIMIT indicates the threshold when Suricata is under the right amount of load
     - The program either should increase the sampling value (send more packets) or decrease it (send fewer packets) to reach that CPU usage 
 
-    DROPPED_PACKETS_INCREASE_THRESHOLD indicates the percentage (really small <1%) of dropped packets that should trigger an increase in sampling value, as it may indicate that Suricata is not seeing enough traffic to detect the attacks.
+    MINIMUM_DROPPED_PACKETS indicates the percentage (really small <1%) of dropped packets that should trigger an increase in sampling value, as it may indicate that Suricata is not seeing enough traffic to detect the attacks.
 */
-fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (Decision, Decision) {
+fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f32) -> (Decision, Decision) {
     let cpu_decision = if avg_cpu_usage > CPU_USAGE_LIMIT {
         Decision::CpuUsageIncrease
     } else if avg_cpu_usage < CPU_USAGE_LIMIT {
@@ -109,7 +109,7 @@ fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (Decision
         Decision::Nothing
     };
 
-    let drops_decision = if drops_percent > DROPPED_PACKETS_INCREASE_THRESHOLD {
+    let drops_decision = if drops_percent > MINIMUM_DROPPED_PACKETS {
         Decision::DroppedPacketsIncrease
     } else {
         Decision::Nothing
@@ -124,7 +124,7 @@ fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f64) -> (Decision
     - CPU usage increase, decrease the sampling value (fewer packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more decrease)
     - Dropped packets increase, increase the sampling value by a factor of 3, reducing the number of packets significantly
 */
-fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: Decision, current_cpu_usage: f32) -> u32 {
+fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: Decision, drops_percent: f32, current_cpu_usage: f32) -> u32 {
     match decision {
         Decision::Nothing => current_packets_to_sample,
         Decision::CpuUsageDecrease => {
@@ -132,7 +132,7 @@ fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision
                 0
             } else {
                 let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-                let new_value = (current_packets_to_sample as f32 * 1.0 / (1.0 - diff / 100.0)) as u32; // * (sum / 200.0)))) as u32;
+                let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)) as u32; // * (sum / 200.0)))) as u32;
                 println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
                 min(MAX_SAMPLE, new_value)
             }
@@ -148,7 +148,7 @@ fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision
         Decision::DroppedPacketsIncrease => {
             let actual_packets_to_sample = if current_packets_to_sample == 0 { MAX_SAMPLE } else { current_packets_to_sample };
          
-            let diff = (DROPPED_PACKETS_INCREASE_THRESHOLD as f32 - current_cpu_usage).abs();
+            let diff = (MINIMUM_DROPPED_PACKETS - drops_percent).abs();
             let  new_value = (actual_packets_to_sample as f32 * (1.0 - diff / 100.0).powi(2)) as u32;
             println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0).powi(2), diff, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)//max(MIN_SAMPLE, current_packets_to_sample/3)
@@ -210,7 +210,7 @@ fn main() {
 
     let mut prev_suricata_packets: u64 = 0;
     let mut prev_suricata_drops: u64 = 0;
-    let mut drops_percent: f64 = 0.0;
+    let mut drops_percent: f32 = 0.0;
 
     let mut total_packets: u64 = 0;
     let mut previous_total_packets: u64 = 0;
@@ -252,17 +252,11 @@ fn main() {
         }
 
         let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, drops_percent);
-        let mut decision = max(cpu_usage_decision, dropped_pkts_decision);
-        
-        /* If the CPU usage is decreasing AND we are already at the maximum sample rate (a lot of packets being sent)), but the CPU usage is above the limit, do nothing instead of stopping the sampling altogether */
-        if decision == Decision::CpuUsageDecrease && packets_to_sample == MAX_SAMPLE && avg_cpu_usage > CPU_USAGE_LIMIT{
-            decision = Decision::Nothing;
-            println!("Change to nothing, is it even entering???");
-        }
+        let decision = max(cpu_usage_decision, dropped_pkts_decision);
         println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
             avg_cpu_usage, drops_percent, packets_in_previous_window, packets_to_sample, decision);
 
-        packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision, avg_cpu_usage);
+        packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision, drops_percent, avg_cpu_usage);
         println!("(Decision) Updated packets_to_sample for the next window: {}", packets_to_sample);
 
         previous_total_packets = total_packets;

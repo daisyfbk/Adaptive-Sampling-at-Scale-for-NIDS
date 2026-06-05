@@ -12,8 +12,8 @@ pub fn monitor_dropped_pkts_suricata(
     suricata_folder: &str, 
     prev_packet_count: u64, 
     prev_drop_count: u64,
-    prev_drop_percent: f64
-) -> Result<(u64, u64, f64), Box<dyn std::error::Error>> {
+    prev_drop_percent: f32
+) -> Result<(u64, u64, f32), Box<dyn std::error::Error>> {
     let stats_file = format!("{}/stats.log", suricata_folder);
     if let Ok(file) = File::open(&stats_file) {
         let mut new_packets: u64 = 0;
@@ -49,10 +49,10 @@ pub fn monitor_dropped_pkts_suricata(
         let delta_packets = new_packets - prev_packet_count;
         let delta_drops = new_drops - prev_drop_count;
         if prev_packet_count > 0u64 {
-            println!("(Suricata)  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100.0*prev_drop_count as f64)/prev_packet_count as f64);
+            println!("(Suricata)  Old packets: {}, Old drops: {}, Old drop percentage: {}%", prev_packet_count, prev_drop_count, (100.0*prev_drop_count as f32)/prev_packet_count as f32);
         }
 
-        let drops_percent = (100.0*delta_drops as f64)/delta_packets as f64;
+        let drops_percent = (100.0*delta_drops as f32)/delta_packets as f32;
         println!("(Suricata)  New packets in interval: {}, New drops in interval: {}, Drop percentage: {}%", delta_packets, delta_drops, drops_percent);
         return Ok((new_packets, new_drops, drops_percent));
     } 
