@@ -249,7 +249,7 @@ def get_strategies_and_names(parsed_results, cores):
             5 if "flow_packet_sample_50_" in s else
             6 if "flow_packet_sample_25_" in s else
             7 if "flow_packet_sample_10_" in s else
-            8 if "proposal_65.0_250" in s else 9
+            8 if "proposal_70.0_250" in s else 9
         )
     )
 
@@ -269,7 +269,7 @@ def get_strategies_and_names(parsed_results, cores):
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
-            strategies_names.append("proposal")
+            strategies_names.append("Proposal")
         
     return strategies[:14], strategies_names[:14]
 

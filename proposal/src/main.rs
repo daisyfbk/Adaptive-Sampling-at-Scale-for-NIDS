@@ -1,4 +1,4 @@
-use std::cmp::{min,max};
+use std::cmp::{max};
 use std::{fs, u64};
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,8 +97,6 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
 
     CPU_USAGE_LIMIT indicates the threshold when Suricata is under the right amount of load
     - The program either should increase the sampling value (send more packets) or decrease it (send fewer packets) to reach that CPU usage 
-
-    MINIMUM_DROPPED_PACKETS indicates the percentage (really small <1%) of dropped packets that should trigger an increase in sampling value, as it may indicate that Suricata is not seeing enough traffic to detect the attacks.
 */
 fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f32) -> (Decision, Decision) {
     let cpu_decision = if avg_cpu_usage > CPU_USAGE_LIMIT {
@@ -109,7 +107,7 @@ fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f32) -> (Decision
         Decision::Nothing
     };
 
-    let drops_decision = if drops_percent > MINIMUM_DROPPED_PACKETS {
+    let drops_decision = if drops_percent > 0.0 {
         Decision::DroppedPacketsIncrease
     } else {
         Decision::Nothing
@@ -128,30 +126,21 @@ fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision
     match decision {
         Decision::Nothing => current_packets_to_sample,
         Decision::CpuUsageDecrease => {
-            if current_packets_to_sample == MAX_SAMPLE {
-                0
-            } else {
-                let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-                let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)) as u32; // * (sum / 200.0)))) as u32;
-                println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
-                min(MAX_SAMPLE, new_value)
-            }
+            let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
+            let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)) as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+            new_value
         }
         Decision::CpuUsageIncrease => {
-            let actual_packets_to_sample = if current_packets_to_sample == 0 { MAX_SAMPLE } else { current_packets_to_sample };
-            
             let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-            let new_value = (actual_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32; // * (1.0 - sum / 200.0))) as u32;
+            let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32;
             println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)
         }
         Decision::DroppedPacketsIncrease => {
-            let actual_packets_to_sample = if current_packets_to_sample == 0 { MAX_SAMPLE } else { current_packets_to_sample };
-         
-            let diff = (MINIMUM_DROPPED_PACKETS - drops_percent).abs();
-            let  new_value = (actual_packets_to_sample as f32 * (1.0 - diff / 100.0).powi(2)) as u32;
-            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0).powi(2), diff, current_packets_to_sample, new_value);
-            max(MIN_SAMPLE, new_value)//max(MIN_SAMPLE, current_packets_to_sample/3)
+            let  new_value = (current_packets_to_sample as f32 * (1.0 - drops_percent / 100.0).powi(2)) as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - drops_percent / 100.0).powi(2), drops_percent, current_packets_to_sample, new_value);
+            max(MIN_SAMPLE, new_value)
         }
     }
 }

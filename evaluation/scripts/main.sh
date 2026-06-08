@@ -43,7 +43,7 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8 16)
+suricata_threads=(8) #  16
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
@@ -52,7 +52,7 @@ loops=5
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_AGH.txt 35" "4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
