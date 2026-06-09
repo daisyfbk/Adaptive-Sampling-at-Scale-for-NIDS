@@ -1,240 +1,12 @@
 import argparse
 import os
-import json
 import re
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import numpy as np
 import scipy.stats as stats
 
-def prase_suricata_stats_log(path, name="stats.log"):
-    total_alerts = 0
-    total_packets = 0    
-    total_drops = 0
-
-    stats_log_path = os.path.join(path, name)
-    if os.path.exists(stats_log_path):
-        with open(stats_log_path, 'r') as f:
-            lines = f.readlines()
-            for line in reversed(lines):
-                if "detect.alert" in line:
-                    alerts_match = re.search(r'(\d+)$', line) # Search numbers
-                    if alerts_match:
-                        total_alerts = int(alerts_match.group(1))
-
-                if "capture.kernel_drops" in line:
-                    drops_match = re.search(r'(\d+)$', line)
-                    if drops_match:
-                        total_drops = int(drops_match.group(1))
-                    
-                if "capture.kernel_packets" in line:
-                    total_processed_match = re.search(r'(\d+)$', line)
-                    if total_processed_match:
-                        total_packets = int(total_processed_match.group(1))
-
-                    break
-    
-    return total_packets, total_drops, total_alerts
-
-def parse_eve_json(path, name="eve.json"):
-    eve_file = os.path.join(path, name)
-
-    alerts_already_seen = {}
-    unique_alerts = set()
-    unique_signatures = set()
-    if os.path.exists(eve_file):
-        with open(eve_file, 'r') as f:
-            for line in f.readlines():
-                parsed_line = json.loads(line)
-                if parsed_line.get("event_type") == "alert":
-                    flow_five_tuple = f"{parsed_line.get('src_ip', '')}:{parsed_line.get('src_port', '')} -> {parsed_line.get('dest_ip', '')}:{parsed_line.get('dest_port', '')} ({parsed_line.get('proto', '')})"
-                    if flow_five_tuple not in alerts_already_seen:
-                        alerts_already_seen[flow_five_tuple] = {}
-
-                    alert_data = parsed_line.get("alert", {})
-                    signature_key = f"{alert_data.get('gid', '')}:{alert_data.get('signature_id', '')}:{alert_data.get('rev', '')}"
-                    if signature_key not in alerts_already_seen[flow_five_tuple]:
-                        alerts_already_seen[flow_five_tuple][signature_key] = 1
-                        unique_alerts.add(flow_five_tuple + " - " + signature_key)
-                    else:
-                        alerts_already_seen[flow_five_tuple][signature_key] += 1
-
-                    if signature_key not in unique_signatures:
-                        unique_signatures.add(signature_key)
-
-    return alerts_already_seen, unique_alerts, unique_signatures
-
-def parse_rx_log(path, name="throughput.log"):
-    rx_log_path = os.path.join(path, name)
-    packets_rx = 0
-    if os.path.exists(rx_log_path):
-        with open(rx_log_path, 'r') as f:
-            packets_rx = f.readlines()[-2].split()[0]
-          
-    return int(packets_rx)
-
-def parse_xdp_log(path, name="sampling.log"):
-    xdp_log_path = os.path.join(path, name)
-    packets_rx = 0
-    if os.path.exists(xdp_log_path):
-        with open(xdp_log_path, 'r') as f:
-            for line in reversed(f.readlines()):
-                if "Total packets" in line:
-                    packets_rx = line.split(":")[-1].strip()
-                    break
-          
-    return int(packets_rx)
-
-def parse_tcpreplay(path, name="tcpreplay_output.txt"):
-    total_packets = 0
-    tcpreplay_log_path = os.path.join(path, name)
-    if os.path.exists(tcpreplay_log_path):
-        with open(tcpreplay_log_path, 'r') as f:
-            for line in f:
-                if "Successful packets:" in line:
-                    total_packets+= int(line.split(":")[1].strip())
-   
-    return total_packets
-
-def parse_trex_log(path, name="trex.log"):
-    packets_sent = 0
-    trex_log_path = os.path.join(path, name)
-    if os.path.exists(trex_log_path):
-        with open(trex_log_path, 'r') as f:
-            try:
-                data = json.load(f)
-                packets_sent = data["total"]["opackets"]
-            except json.JSONDecodeError:
-                print(f"Error decoding JSON from {trex_log_path}")
-
-    return int(packets_sent)
-
-def parse_cpu_usage_log(path, name="cpu_usage.log"):
-    cpu_usage_list = []
-    
-    cpu_usage_path = os.path.join(path, name)
-    if os.path.exists(cpu_usage_path):
-        with open(cpu_usage_path, 'r') as f:
-            content = f.read()
-            try:
-                data = json.loads(content)["sysstat"]["hosts"][0]
-                if "statistics" in data:
-                    stats = data["statistics"]
-                    for data_dict in stats:
-                        total_usage_per_timestamp = 0
-                        for cpu_data in data_dict["cpu-load"]:
-                            usage = 100 - cpu_data["idle"]
-                            total_usage_per_timestamp += usage
-                        cpu_usage_list.append(total_usage_per_timestamp / len(data_dict["cpu-load"]))
-            except json.JSONDecodeError:
-                cpu_usage_list = []
-    
-    return cpu_usage_list
-
-def process_baseline(input_folder, parsed_results):
-    baseline_folder = os.path.join(input_folder, "baseline")
-    if os.path.isdir(baseline_folder):
-        strategy = "baseline"
-        if strategy not in parsed_results:
-            parsed_results[strategy] = {}
-        
-        packets, drops, alerts_count = prase_suricata_stats_log(baseline_folder)
-        alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(baseline_folder)
-
-        result_loop = {
-            "strategy": strategy,
-            "packets": packets,
-            "alerts_count": alerts_count,
-            "alerts": alerts_already_seen,
-            "unique_alerts": unique_alerts,
-            "unique_signatures": unique_signatures
-        }
-
-        print("Baseline - Packets:", packets, "Alerts:", alerts_count, "Unique Alerts:", len(unique_alerts), "Unique Signatures:", len(unique_signatures))
-        parsed_results[strategy] = result_loop
-
-def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=None):
-    cores = cores.split("_")[0]
-    skip_for_core = folders_to_skip.get(cores, set()) if folders_to_skip else set()
-    for strategy in os.listdir(input_folder):
-        strategy_path = os.path.join(input_folder, strategy)
-        if strategy in skip_for_core:
-            continue
-        if os.path.isdir(strategy_path): 
-            if cores not in parsed_results:
-                parsed_results[cores] = {}
-
-            if strategy not in parsed_results[cores]:
-                parsed_results[cores][strategy] = []
-            
-            for loop_folder in os.listdir(strategy_path):
-                final_folder_path = os.path.join(strategy_path, loop_folder)
-               
-                background_tx = parse_trex_log(final_folder_path)
-                total_tx_packets = parse_tcpreplay(final_folder_path)
-                if background_tx > 0:
-                    total_tx_packets += background_tx
-                
-                if "no_sampling" not in strategy:
-                    rx_packets = parse_xdp_log(final_folder_path)
-                else:
-                    rx_packets = parse_rx_log(final_folder_path) # By default, the rx packets is the amount reported by the monitoring script
-                packets, drops, alerts_count = prase_suricata_stats_log(final_folder_path)
-                alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
-                cpu_usage_list = parse_cpu_usage_log(final_folder_path)
-
-                result_loop = {
-                    "strategy": strategy,
-                    "tx_packets": total_tx_packets,
-                    "rx_packets": rx_packets,
-                    "packets_filtered_by_xdp": rx_packets - packets, # Packets rx by XDP/monitor minus the packet seen by suricata
-                    "packets_rx_by_suricata": packets,
-                    "drops": drops,
-                    "alerts_count": alerts_count,
-                    "alerts": alerts_already_seen,
-                    "unique_alerts": unique_alerts,
-                    "unique_signatures": unique_signatures,
-                    "cpu_usage": cpu_usage_list
-                }
-                parsed_results[cores][strategy].append(result_loop)
-             
-def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse_baseline=True):
-    if parsed_results is None:
-        parsed_results = {}
-
-    if parse_baseline and "baseline" not in parsed_results:
-        process_baseline(input_folder, parsed_results)
-
-    for cores in os.listdir(input_folder):
-        cores_folder = os.path.join(input_folder, cores)
-        if not os.path.isdir(cores_folder):
-            continue
-        
-        if cores == "baseline":
-            continue
-
-        process_non_baseline(cores_folder, cores, parsed_results, folders_to_skip=folders_to_skip)
-    return parsed_results
-
-
-
-def serialize_sets(obj):
-    if isinstance(obj, set):
-        return {"__type__": "set", "items": sorted(obj)}
-
-    return obj
-
-def save_json_results(parsed_results, output_folder):
-    output_path = os.path.join(output_folder, "parsed_results.json")
-    with open(output_path, 'w') as f:
-        json.dump(parsed_results, f, indent=4, default=serialize_sets)
-
-def deserialize_sets(obj):
-    if isinstance(obj, dict) and obj.get("__type__") == "set":
-        return set(obj.get("items", []))
-
-    return obj
-
-
+from parsing_files import parse_folders
 
 
 def get_strategies_and_names(parsed_results, cores):
@@ -245,10 +17,9 @@ def get_strategies_and_names(parsed_results, cores):
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
             3 if "flow_packet_sample_1000_" in s else
-            4 if "flow_packet_sample_500_" in s else
-            5 if "flow_packet_sample_50_" in s else
-            6 if "flow_packet_sample_25_" in s else
-            7 if "flow_packet_sample_10_" in s else
+            4 if "flow_packet_sample_50_60" in s else
+            5 if "flow_packet_sample_25_60" in s else
+            6 if "flow_packet_sample_10_" in s else
             8 if "proposal_70.0_250" in s else 9
         )
     )
@@ -271,7 +42,7 @@ def get_strategies_and_names(parsed_results, cores):
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
             strategies_names.append("Proposal")
         
-    return strategies[:14], strategies_names[:14]
+    return strategies[:9], strategies_names[:9]
 
 def __mean_std(values):
     if not values:
@@ -287,7 +58,7 @@ def compute_metrics(parsed_results, cores, strategies):
     packets_dropped, packets_dropped_std = [], []
     packets_not_rx_by_os, packets_not_rx_by_os_std = [], []
     packets_filtered_by_xdp, packets_filtered_by_xdp_std = [], []
-    found_signatures = []
+    found_signatures, found_signatures_std = [], []
     found_alerts, found_alerts_std = [], []
 
     for strategy in strategies:
@@ -318,7 +89,8 @@ def compute_metrics(parsed_results, cores, strategies):
                 percentage_packets_filtered_by_xdp = (int(run_data["rx_packets"]) - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
                 _packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
 
-            _found_signatures.append(int(len(run_data["unique_signatures"] & baseline_signatures)))
+            found_signatures_percentage = float(len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100) if baseline_signatures else 0
+            _found_signatures.append(found_signatures_percentage)
             found_alerts_percentage = float(len(run_data["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100) if baseline_alerts else 0
             _found_alerts.append(found_alerts_percentage)
 
@@ -338,7 +110,9 @@ def compute_metrics(parsed_results, cores, strategies):
         packets_filtered_by_xdp.append(mean_value)
         packets_filtered_by_xdp_std.append(std_value)
 
-        found_signatures.append(stats.mode(_found_signatures).mode if _found_signatures else 0)
+        mean_value, std_value = __mean_std(_found_signatures)
+        found_signatures.append(mean_value)
+        found_signatures_std.append(std_value)
 
         mean_value, std_value = __mean_std(_found_alerts)
         found_alerts.append(mean_value)
@@ -354,31 +128,23 @@ def compute_metrics(parsed_results, cores, strategies):
         "packets_filtered_by_xdp": packets_filtered_by_xdp,
         "packets_filtered_by_xdp_std": packets_filtered_by_xdp_std,
         "found_signatures": found_signatures,
+        "found_signatures_std": found_signatures_std,
         "found_alerts": found_alerts,
         "found_alerts_std": found_alerts_std,
         "max_baseline_signatures": len(baseline_signatures),
     }
 
-def __mark_best_strategy(ax, x, metric, mode="signatures"):
+def __mark_best_strategy(ax, x, metric, mode="alerts"):
     metric_array = np.asarray(metric, dtype=float)
     best_y = float(np.max(metric_array))
     best_indices = np.where(np.isclose(metric_array, best_y))[0]
 
     for idx, best_idx in enumerate(best_indices):
         best_x = x[best_idx]
-        ax.scatter(best_x, best_y, s=140, facecolors='none', edgecolors='black', linewidths=1.5, zorder=6)
+        ax.scatter(best_x, best_y, s=140, facecolors='none', edgecolors='black', linestyle='--' if mode == "alerts" else '-', linewidths=1.5, zorder=6)
         
-        ax.annotate(
-            f"{best_y:g}" if mode == "signatures" else f"{best_y:.1f}%",
-            xy=(best_x, best_y),
-            xytext=(0, -20),
-            textcoords="offset points",
-            ha='center',
-            fontsize=10,
-            fontweight='bold',
-        )
 
-def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores, mode="signatures"):
+def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores):
     ax.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color="#59a14f", alpha=0.8, label='Packets Processed')
     ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
     ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
@@ -389,33 +155,32 @@ def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, co
     ax.tick_params(axis='y', labelcolor='black')
 
     handles, labels = ax.get_legend_handles_labels()
-    ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(1.05, 1), loc='upper left')
-    
-    ax2.set_ylabel(f'Correct {mode.capitalize()} '+ ("%" if mode == "alerts" else ""), color='green')
+    legend = ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(1.05, 1.025), loc='upper left')
+
+    ax2.set_ylabel('Correctly Detected (%)', color='green')
     ax2.tick_params(axis='y', labelcolor='green')
-    if mode == "signatures":
-        ax2.plot(x, metrics["found_signatures"], color='green', marker='o', linewidth=2, markersize=8)
-        ax2_y_ticks = set(metrics["found_signatures"]) | set([0])
-        ax2.set_yticks(sorted(ax2_y_ticks))
-        ax2.set_ylim(0, max(ax2_y_ticks)+2)
+    ax2.set_ylim(0, 105)
 
-        if metrics["found_signatures"]:
-            __mark_best_strategy(ax2, x, metrics["found_signatures"])
-        ax.set_title(f'Cores: {cores}, Baseline Signatures: {metrics["max_baseline_signatures"]}')
-    else:
-        ax2.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color='green', marker='o', linewidth=2, markersize=8, capsize=4)
-        ax2.set_ylim(0, 105)
+    ax2.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color='green', marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
+    ax2.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color='green', marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
 
-        if metrics["found_alerts"]:
-            __mark_best_strategy(ax2, x, metrics["found_alerts"], "alerts")
+    if metrics["found_signatures"]:
+        __mark_best_strategy(ax2, x, metrics["found_signatures"], mode="signatures")
+    if metrics["found_alerts"]:
+        __mark_best_strategy(ax2, x, metrics["found_alerts"])
 
-        ax.set_title(f'Cores: {cores}')
+    detection_handles = [
+        Line2D([0], [0], color='green', linewidth=2, linestyle='-', label='Correct Signatures (%)'),
+        Line2D([0], [0], color='green', linewidth=2, linestyle='--', label='Correct Alerts (%)'),
+    ]
+
+    ax2.legend(handles=detection_handles, bbox_to_anchor=(1.05, 0.68), loc='lower left')
 
     ax.set_xticks(x)
     ax.set_xticklabels(strategies_names, rotation=50, ha='center')
     ax.grid(True, alpha=0.3, axis='y')
     
-def plot_packets_processed_and_found(parsed_results, output_folder, mode="signatures"):
+def plot_packets_processed_and_found(parsed_results, output_folder):
     for cores in sorted(parsed_results.keys()):
         if cores == "baseline":
             continue
@@ -428,12 +193,9 @@ def plot_packets_processed_and_found(parsed_results, output_folder, mode="signat
         ax2 = ax.twinx()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
         os.makedirs(final_output_folder, exist_ok=True)
-        if mode == "signatures":
-            __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores, mode)
-            output_path = os.path.join(final_output_folder, f'packets_and_signatures_{cores}_cores.png')
-        else:
-            __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores, mode)
-            output_path = os.path.join(final_output_folder, f'packets_and_alerts_{cores}_cores.png')
+
+        __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores)
+        output_path = os.path.join(final_output_folder, f'packets_and_signatures_alerts_{cores}_cores.png')
 
         plt.tight_layout()
         plt.savefig(output_path)
@@ -613,14 +375,16 @@ def __obtain_heatmap_matrix(parsed_results, cores, configurations, baseline_sign
 
         for run_data in parsed_results[cores][strategy]:
             alert_pct = len(run_data["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
-
-            sig_values.append(len(run_data["unique_signatures"] & baseline_signatures))
             alert_values.append(alert_pct)
+
+            sig_pct = len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
+            sig_values.append(sig_pct)
+
             drops_values.append(int(run_data["drops"]))
 
         row = n_index[n_value]
         col = t_index[t_value]
-        sig_matrix[row, col] = stats.mode(sig_values).mode if sig_values else np.nan
+        sig_matrix[row, col] = np.mean(sig_values) if sig_values else np.nan
         alert_matrix[row, col] = np.mean(alert_values) if alert_values else np.nan
         drops_matrix[row, col] = np.mean(drops_values) if drops_values else np.nan
 
@@ -658,9 +422,8 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
         t_values = sorted({item[2] for item in configurations})
 
         sig_matrix, alert_matrix, drops_matrix = __obtain_heatmap_matrix(parsed_results, cores, configurations, baseline_signatures, baseline_alerts)
-        
         for matrix, title, filename_prefix, cmap, vmin, vmax, is_percentage in [
-            (sig_matrix, "Correct Signatures", "signatures", "RdYlGn", 0, 37, False),
+            (sig_matrix, "Correct Signatures", "signatures", "RdYlGn", 0, 100, True),
             (alert_matrix, "Correct Alerts (%)", "alerts", "RdYlGn", 0, 100, True),
             (drops_matrix, "Packets Dropped by Suricata", "drops", "RdYlGn_r", None, None, False),
         ]:
@@ -702,6 +465,7 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
             plt.close()
 
 
+
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
@@ -713,10 +477,9 @@ def main():
         os.makedirs(args.output_folder, exist_ok=True)
    
     parsed_results = parse_folders(args.input_folder)
-    save_json_results(parsed_results, args.output_folder)
+    # parsing_files.save_json_results(parsed_results, args.output_folder)
 
-    plot_packets_processed_and_found(parsed_results, args.output_folder, mode="signatures")
-    plot_packets_processed_and_found(parsed_results,  args.output_folder, mode="alerts")
+    plot_packets_processed_and_found(parsed_results, args.output_folder)
     plot_alerts_vs_baseline(parsed_results, args.output_folder)
     plot_cpu_usage(parsed_results, args.output_folder)
     plot_heatmap_sampling(parsed_results, args.output_folder, "flow_sampling")
