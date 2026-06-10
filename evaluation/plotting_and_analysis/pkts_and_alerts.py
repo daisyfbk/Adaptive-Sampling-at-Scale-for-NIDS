@@ -20,7 +20,7 @@ def get_strategies_and_names(parsed_results, cores):
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
             6 if "flow_packet_sample_10_" in s else
-            8 if "proposal_70.0_250" in s else 9
+            8 if "proposal_75.0_500" in s else 9
         )
     )
 
@@ -32,7 +32,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"FP N={n},T={t}s")
+            strategies_names.append(f"FS N={n},T={t}s")
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
@@ -42,7 +42,7 @@ def get_strategies_and_names(parsed_results, cores):
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
             strategies_names.append("Proposal")
         
-    return strategies[:9], strategies_names[:9]
+    return strategies[:10], strategies_names[:10]
 
 def __mean_std(values):
     if not values:
@@ -53,6 +53,9 @@ def __mean_std(values):
 def compute_metrics(parsed_results, cores, strategies):
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
+
+    print("Baseline Signatures:", len(baseline_signatures))
+    print("Baseline Alerts:", len(baseline_alerts))
 
     packets_processed, packets_processed_std = [], []
     packets_dropped, packets_dropped_std = [], []
@@ -155,7 +158,7 @@ def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, co
     ax.tick_params(axis='y', labelcolor='black')
 
     handles, labels = ax.get_legend_handles_labels()
-    legend = ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(1.05, 1.025), loc='upper left')
+    legend = ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(0.5, 1.0), loc='lower right')
 
     ax2.set_ylabel('Correctly Detected (%)', color='green')
     ax2.tick_params(axis='y', labelcolor='green')
@@ -174,10 +177,10 @@ def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, co
         Line2D([0], [0], color='green', linewidth=2, linestyle='--', label='Correct Alerts (%)'),
     ]
 
-    ax2.legend(handles=detection_handles, bbox_to_anchor=(1.05, 0.68), loc='lower left')
+    ax2.legend(handles=detection_handles, bbox_to_anchor=(0.5, 1.0), loc='lower left')
 
     ax.set_xticks(x)
-    ax.set_xticklabels(strategies_names, rotation=50, ha='center')
+    ax.set_xticklabels(strategies_names, rotation=20, ha='center')
     ax.grid(True, alpha=0.3, axis='y')
     
 def plot_packets_processed_and_found(parsed_results, output_folder):
@@ -185,7 +188,7 @@ def plot_packets_processed_and_found(parsed_results, output_folder):
         if cores == "baseline":
             continue
 
-        _, ax = plt.subplots(figsize=(12, 6))
+        _, ax = plt.subplots(figsize=(12, 4))
 
         strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
         x = np.arange(len(strategies))
@@ -350,7 +353,7 @@ def plot_cpu_usage(parsed_results, output_folder):
         ax.set_xlabel('Time (s)')
         ax.set_ylabel('Avg. CPU Usage (%)')
         ax.set_title(f'CPU Usage Timeline - Cores: {cores}')
-        ax.legend()
+        ax.legend(fontsize=12)
         plt.tight_layout()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
         os.makedirs(final_output_folder, exist_ok=True)
@@ -435,11 +438,11 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
             plt.colorbar(im, ax=ax, label=title)
 
             ax.set_xticks(np.arange(len(t_values)))
-            ax.set_xticklabels([f"{t:g}" for t in t_values], fontsize=12)
+            ax.set_xticklabels([f"{t:g}" for t in t_values])
             ax.set_yticks(np.arange(len(n_values)))
-            ax.set_yticklabels([f"{n:g}" for n in n_values], fontsize=12)
-            ax.set_xlabel(f"R ({'s' if 'flow_sampling' in sampling_type else 'ms'})", fontsize=12)
-            ax.set_ylabel("N", fontsize=12)
+            ax.set_yticklabels([f"{n:g}" for n in n_values])
+            ax.set_xlabel(f"R ({'s' if 'flow_sampling' in sampling_type else 'ms'})")
+            ax.set_ylabel("N")
             ax.set_title(title, fontsize=12)
 
             ax.set_xticks(np.arange(-0.5, len(t_values), 1), minor=True)
@@ -452,10 +455,10 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
                     val = matrix[i, j]
                     if not np.isnan(val):
                         label = f"{val:.1f}%" if is_percentage else f"{int(val):,}"
-                        ax.text(j, i, label, ha="center", va="center", color="black", fontsize=12)
+                        ax.text(j, i, label, ha="center", va="center", color="black")
 
             plot_title = "Flow Sampling" if sampling_type == "flow_sampling" else "Proposal"
-            plt.suptitle(f"{plot_title} Detection Performance - Cores: {cores}", fontsize=14)
+            # plt.suptitle(f"{plot_title} Detection Performance - Cores: {cores}", fontsize=14)
             plt.tight_layout()
 
             final_output_folder = os.path.join(output_folder, cores+"_cores")
@@ -475,15 +478,35 @@ def main():
 
     if not os.path.exists(args.output_folder):
         os.makedirs(args.output_folder, exist_ok=True)
-   
-    parsed_results = parse_folders(args.input_folder)
-    # parsing_files.save_json_results(parsed_results, args.output_folder)
 
-    plot_packets_processed_and_found(parsed_results, args.output_folder)
-    plot_alerts_vs_baseline(parsed_results, args.output_folder)
-    plot_cpu_usage(parsed_results, args.output_folder)
-    plot_heatmap_sampling(parsed_results, args.output_folder, "flow_sampling")
-    plot_heatmap_sampling(parsed_results, args.output_folder, "proposal")
+
+    per_model_results = {}
+    for folder in os.listdir(args.input_folder):
+        path = os.path.join(args.input_folder, folder)
+        model = folder.split("_")[-1]
+        if not os.path.exists(path):
+            print(f"Model folder {path} does not exist. Skipping.")
+            continue
+
+        if model.lower() not in {"agh", "bras"}:
+            print(f"Model {model} is not AGH or BRAS. Skipping.")
+            continue
+
+        if model not in per_model_results:
+            per_model_results[model] = {}
+
+        parsed_results = parse_folders(path)
+        per_model_results[model] = parsed_results
+
+        output_model_folder = os.path.join(args.output_folder, model)
+        os.makedirs(output_model_folder, exist_ok=True)
+        
+        plot_packets_processed_and_found(parsed_results, output_model_folder)
+        plot_cpu_usage(parsed_results, output_model_folder)
+
+        plt.rcParams.update({'font.size': 14})
+        plot_heatmap_sampling(parsed_results, output_model_folder, "flow_sampling")
+        plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
 
     # alerts_appearing_after_others = 0
     # for flow_key, signatures in parsed_results["baseline"]["alerts"].items():
@@ -492,6 +515,7 @@ def main():
     # print(f"Flows with alerts: {len(parsed_results['baseline']['alerts'])}")
     # print(f"Total unique alerts in baseline: {len(parsed_results['baseline']['unique_alerts'])}")
     # print(f"Unique alerts appearing after others: {alerts_appearing_after_others}")
+
         
 
 

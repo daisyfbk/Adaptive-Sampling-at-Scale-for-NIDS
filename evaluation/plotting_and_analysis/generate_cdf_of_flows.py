@@ -24,19 +24,19 @@ def plot_cdf(packets, output_file):
     # Flow-count CDF: each flow contributes equally.
     sorted_packets = np.sort(packets)
     cdf_packets = np.arange(1, len(sorted_packets) + 1) / len(sorted_packets)
-    ax1.plot(sorted_packets, cdf_packets, label='Flow CDF')
+    ax1.plot(sorted_packets, cdf_packets, label='Flow Length', linewidth=3)
 
     # Packet-weighted CDF: each flow contributes proportionally to its size.
     unique_sizes, flows_per_size = np.unique(sorted_packets, return_counts=True)
     packets_per_flowsize = unique_sizes * flows_per_size
     cdf_packet_share = np.cumsum(packets_per_flowsize) / np.sum(packets_per_flowsize)
-    ax1.step(unique_sizes, cdf_packet_share, where='post', label='Packet-share CDF')
+    ax1.step(unique_sizes, cdf_packet_share, where='post', label='Packet-share', linewidth=3)
 
-    ax1.set_xlabel('Packets per Flow')
+    ax1.set_xlabel('Packets')
     ax1.set_ylabel('CDF')
     ax1.set_xscale('log')
     ax1.grid(True)
-    ax1.legend(loc='lower right')
+    ax1.legend(loc='lower right', fontsize=12)
     
     plt.tight_layout()
     plt.savefig(output_file)
@@ -52,4 +52,6 @@ if __name__ == '__main__':
 
     os.makedirs(args.output_folder, exist_ok=True)
     output_file = args.output_folder + "/CDF_" + os.path.basename(args.input_file).replace(".txt", "") + ".png"
+
+    plt.rcParams.update({'font.size': 14})
     plot_cdf(packets, output_file)

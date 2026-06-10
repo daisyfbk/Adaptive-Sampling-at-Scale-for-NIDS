@@ -18,7 +18,7 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
 
     x = np.arange(len(strategies))
     for cores in shared_cores: 
-        fig, ax = plt.subplots(figsize=(8, 6))
+        fig, ax = plt.subplots(figsize=(10, 6))
 
         for model_name in model_names:
             model_results = parsed_results[model_name]
@@ -51,13 +51,13 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
             ax.plot(x, found_alerts_pct, marker=model_marker, linestyle="--", linewidth=2.2, color=model_color, label=f"{model_label} Alerts")
             ax.fill_between(x, np.array(found_alerts_pct) - np.array(found_alerts_std), np.array(found_alerts_pct) + np.array(found_alerts_std), color=model_color, alpha=0.08)
 
-        ax.set_xlabel("Strategies")
+        # ax.set_xlabel("Strategies")
         ax.set_ylabel("Correctly Identified (%)")
         ax.set_ylim(0, 105)
         ax.set_xticks(x)
-        ax.set_xticklabels(strategies_names, rotation=35, ha="center")
+        ax.set_xticklabels(strategies_names, rotation=25, ha="center")
         ax.grid(True, axis="y", alpha=0.3)
-        ax.legend(handlelength=3.5, loc="lower right")
+        ax.legend(handlelength=3.5, loc="lower right", fontsize=12)
 
         plt.tight_layout()
         os.makedirs(output_folder, exist_ok=True)
@@ -94,6 +94,7 @@ def main():
         parsed_results = parse_folders(path)
         per_model_results[model] = parsed_results
 
+    plt.rcParams.update({'font.size': 14})
     plot_flow_sampling_limitations(per_model_results, args.output_folder)
 
 
