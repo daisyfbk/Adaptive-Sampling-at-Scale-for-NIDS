@@ -3,13 +3,15 @@ import os
 import re
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import numpy as np
 import scipy.stats as stats
+import matplotlib.lines as mlines
 
 from parsing_files import parse_folders
 
 
-def get_strategies_and_names(parsed_results, cores):
+def get_strategies_and_names(parsed_results, cores, amt=10):
     strategies = sorted(
         parsed_results[cores].keys(),
         key=lambda s: (
@@ -20,7 +22,7 @@ def get_strategies_and_names(parsed_results, cores):
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
             6 if "flow_packet_sample_10_" in s else
-            8 if "proposal_75.0_500" in s else 9
+            8 if "proposal_75.0_1000" in s else 9
         )
     )
 
@@ -32,7 +34,7 @@ def get_strategies_and_names(parsed_results, cores):
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"FS N={n},T={t}s")
+            strategies_names.append(f"P-FS N={n},R={t}s")
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
@@ -42,7 +44,7 @@ def get_strategies_and_names(parsed_results, cores):
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
             strategies_names.append("Proposal")
         
-    return strategies[:10], strategies_names[:10]
+    return strategies[:amt], strategies_names[:amt]
 
 def __mean_std(values):
     if not values:
@@ -53,9 +55,6 @@ def __mean_std(values):
 def compute_metrics(parsed_results, cores, strategies):
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
-
-    print("Baseline Signatures:", len(baseline_signatures))
-    print("Baseline Alerts:", len(baseline_alerts))
 
     packets_processed, packets_processed_std = [], []
     packets_dropped, packets_dropped_std = [], []
@@ -147,62 +146,135 @@ def __mark_best_strategy(ax, x, metric, mode="alerts"):
         ax.scatter(best_x, best_y, s=140, facecolors='none', edgecolors='black', linestyle='--' if mode == "alerts" else '-', linewidths=1.5, zorder=6)
         
 
-def __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores):
-    ax.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color="#59a14f", alpha=0.8, label='Packets Processed')
-    ax.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
-    ax.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
-    ax.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
-    
-    ax.set_ylabel('Packets (%)', color='black')
-    ax.set_ylim(0, 105)
-    ax.tick_params(axis='y', labelcolor='black')
-
-    handles, labels = ax.get_legend_handles_labels()
-    legend = ax.legend(handles=handles[::-1], labels=labels[::-1], bbox_to_anchor=(0.5, 1.0), loc='lower right')
-
-    ax2.set_ylabel('Correctly Detected (%)', color='green')
-    ax2.tick_params(axis='y', labelcolor='green')
-    ax2.set_ylim(0, 105)
-
-    ax2.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color='green', marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
-    ax2.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color='green', marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
-
-    if metrics["found_signatures"]:
-        __mark_best_strategy(ax2, x, metrics["found_signatures"], mode="signatures")
-    if metrics["found_alerts"]:
-        __mark_best_strategy(ax2, x, metrics["found_alerts"])
-
-    detection_handles = [
-        Line2D([0], [0], color='green', linewidth=2, linestyle='-', label='Correct Signatures (%)'),
-        Line2D([0], [0], color='green', linewidth=2, linestyle='--', label='Correct Alerts (%)'),
+def __combined_metric_legend_handles():
+    return [
+        Patch(facecolor="#F5ED03", alpha=0.8, label="Packets Not RX by OS"),
+        Patch(facecolor="#6490E3", alpha=0.8, label="Packets Filtered by XDP"),
+        Patch(facecolor="#FA5C06", alpha=0.8, label="Packets Dropped by Suricata"),
+        Patch(facecolor="#59a14f", alpha=0.8, label="Packets Processed"),
+        Line2D([0], [0], color="green", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
+        Line2D([0], [0], color="green", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
     ]
 
-    ax2.legend(handles=detection_handles, bbox_to_anchor=(0.5, 1.0), loc='lower left')
+
+def __add_model_legend(ax, model_label):
+    ax.text(
+        -0.09,
+        0.5,
+        model_label.upper(),
+        transform=ax.transAxes,
+        rotation=90,
+        ha="center",
+        va="center",
+        fontsize=11,
+        fontweight="bold",
+    )
+
+def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label=None, show_legends=True, show_xticks=True):
+    # Keep detection curves above bar stacks from the twin axis.
+    ax.set_zorder(3)
+    ax2.set_zorder(2)
+    ax.patch.set_alpha(0.0)
+
+    # Left axis: correctly identified metrics.
+    ax.set_ylabel('Correctly Identified (%)', color='green')
+    ax.tick_params(axis='y', labelcolor='green')
+    ax.set_ylim(0, 105)
+
+    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color='green', marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
+    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color='green', marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
+
+    if metrics["found_signatures"]:
+        __mark_best_strategy(ax, x, metrics["found_signatures"], mode="signatures")
+    if metrics["found_alerts"]:
+        __mark_best_strategy(ax, x, metrics["found_alerts"])
+
+    # Right axis: packet breakdown.
+    ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color="#59a14f", alpha=0.8, label='Packets Processed')
+    ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
+    ax2.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
+    ax2.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
+    ax2.set_ylabel('Packets (%)', color='black')
+    ax2.tick_params(axis='y', labelcolor='black')
+    ax2.set_ylim(0, 105)
 
     ax.set_xticks(x)
-    ax.set_xticklabels(strategies_names, rotation=20, ha='center')
+    if show_xticks:
+        ax.set_xticklabels(strategies_names, rotation=20, ha='center')
+    else:
+        ax.set_xticklabels([])
     ax.grid(True, alpha=0.3, axis='y')
+
+    if model_label:
+        __add_model_legend(ax, model_label)
+
+    if show_legends:
+        ax.legend(handles=__combined_metric_legend_handles(), bbox_to_anchor=(0, 1.02, 1, 0.2), loc="lower center", ncol=3, fontsize=10)
     
-def plot_packets_processed_and_found(parsed_results, output_folder):
-    for cores in sorted(parsed_results.keys()):
-        if cores == "baseline":
-            continue
+def plot_packets_and_alerts(per_model_results, output_folder):
+    requested_shared_models = ["agh", "bras", "cicids2017_monday"]
+    lowered_model_keys = {model.lower(): model for model in per_model_results.keys()}
+    shared_models = [lowered_model_keys[model] for model in requested_shared_models if model in lowered_model_keys]
 
-        _, ax = plt.subplots(figsize=(12, 4))
+    if "no_background" not in per_model_results:
+        print("Model no_background not found. Skipping packets/alerts plots.")
+        return
+    if len(shared_models) < 3:
+        print("One or more shared models (AGH, BRAS, CICIDS2017_Monday) are missing. Skipping stacked shared plot.")
+        print(shared_models)
 
-        strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
-        x = np.arange(len(strategies))
-        metrics = compute_metrics(parsed_results, cores, strategies)
-        ax2 = ax.twinx()
-        final_output_folder = os.path.join(output_folder, cores+"_cores")
+    no_background_cores = set(per_model_results["no_background"].keys()) - {"baseline"}
+    shared_cores = set(no_background_cores)
+    for model in shared_models:
+        shared_cores &= (set(per_model_results[model].keys()) - {"baseline"})
+
+    for cores in sorted(shared_cores):
+        final_output_folder = os.path.join(output_folder, "no_background/" + cores + "_cores")
         os.makedirs(final_output_folder, exist_ok=True)
 
-        __plot_packets_processed_and_found(ax, ax2, x, metrics, strategies_names, cores)
-        output_path = os.path.join(final_output_folder, f'packets_and_signatures_alerts_{cores}_cores.png')
+        # Plot 1: no_background only
+        no_bg_results = per_model_results["no_background"]
+        strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=9)
+        x = np.arange(len(strategies))
+        metrics = compute_metrics(no_bg_results, cores, strategies)
 
+        fig_single, ax_single = plt.subplots(figsize=(12, 5))
+        ax2_single = ax_single.twinx()
+        __plot_packets_and_alerts(ax_single, ax2_single, x, metrics, strategies_names, model_label=None, show_legends=True, show_xticks=True)
+        output_path_single = os.path.join(final_output_folder, f"no_background_{cores}_cores.png")
         plt.tight_layout()
-        plt.savefig(output_path)
-        plt.close()
+        plt.savefig(output_path_single, dpi=400)
+        plt.close(fig_single)
+
+        final_output_folder = output_folder
+        # Plot 2: AGH, BRAS, CICIDS2017_Monday stacked
+        if len(shared_models) == 3:
+            fig_shared, axes = plt.subplots(3, 1, figsize=(13, 11), sharex=True)
+
+            ref_strategies, ref_strategy_names = get_strategies_and_names(per_model_results[shared_models[0]], cores)
+            common_strategies = [
+                strategy for strategy in ref_strategies
+                if all(strategy in per_model_results[model][cores] for model in shared_models)
+            ]
+            common_strategy_names = [
+                ref_strategy_names[ref_strategies.index(strategy)] for strategy in common_strategies
+            ]
+            x_shared = np.arange(len(common_strategies))
+
+            for idx, model in enumerate(shared_models):
+                ax = axes[idx]
+                ax2 = ax.twinx()
+
+                metrics_shared = compute_metrics(per_model_results[model], cores, common_strategies)
+                show_x = (idx == len(shared_models) - 1)
+                __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, model_label=model, show_legends=False, show_xticks=show_x)
+
+            fig_shared.legend(handles=__combined_metric_legend_handles(), loc="upper center", bbox_to_anchor=(0.5, 0.98), ncol=3, fontsize=10)
+            fig_shared.subplots_adjust(top=0.92, hspace=0.50)
+            output_path_shared = os.path.join(final_output_folder, f"models_compared_{cores}_cores.png")
+            fig_shared.tight_layout(rect=[0.015, 0, 1, 0.93])
+            plt.savefig(output_path_shared, dpi=400)
+            plt.close(fig_shared)
 
 
 # Measure the number of correct and missed alerts compared to the baseline
@@ -292,7 +364,7 @@ def plot_alerts_vs_baseline(parsed_results, output_folder):
         plt.savefig(output_path)
         plt.close()
 
-def plot_cpu_usage(parsed_results, output_folder):
+def plot_cpu_usage(parsed_results, output_folder, model):
     # Colors for strategy types
     strategy_colors = {
         "no_sampling": "royalblue",
@@ -313,7 +385,7 @@ def plot_cpu_usage(parsed_results, output_folder):
         
         # Track marker index per strategy type
         strategy_marker_idx = {}
-        stategies, strategies_names = get_strategies_and_names(parsed_results,cores)
+        stategies, strategies_names = get_strategies_and_names(parsed_results, cores, amt=9 if model == "no_background" else 10)
         for idx, strategy in enumerate(stategies):
             runs = subset_df[strategy]
             # Collect all runs' (multiple loops) cpu_usage lists
@@ -467,6 +539,73 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
             plt.savefig(output_path)
             plt.close()
 
+# Line plot comparing different CPU and T configurations
+def plot_cpu_test(parsed_results, output_folder):
+    baseline_signatures = set(parsed_results["baseline"]["unique_signatures"])
+    baseline_alerts = set(parsed_results["baseline"]["unique_alerts"])
+
+    for cores in sorted(parsed_results.keys()):
+        if cores == "baseline":
+            continue
+
+        per_time_data = {}
+
+        proposal_names = [name for name in parsed_results[cores].keys() if "proposal" in name]
+        sorted_proposal = sorted(proposal_names, key=lambda x:float(x.split("_")[1]))
+
+        for strategy in sorted_proposal:
+            cpu = strategy.split("_")[1]
+            time = strategy.split("_")[2]
+            if time not in per_time_data:
+                per_time_data[time] = {"cpus": [], "alerts": [], "signatures": [], "drops": []}
+            
+            avg_correct_alerts = []
+            avg_correct_signatures = []
+            avg_drops = []
+            for run in parsed_results[cores][strategy]:
+                correct_alerts = float(len(run["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100) if baseline_alerts else 0
+                correct_signatures = float(len(run["unique_signatures"] & baseline_signatures)  / len(baseline_signatures) * 100) if baseline_signatures else 0
+                drops = int(run["drops"]) / int(run["tx_packets"]) * 100
+
+                avg_correct_alerts.append(correct_alerts)
+                avg_correct_signatures.append(correct_signatures)
+                avg_drops.append(drops)
+
+            per_time_data[time]["cpus"].append(float(cpu))
+            per_time_data[time]["alerts"].append(np.mean(avg_correct_alerts))
+            per_time_data[time]["signatures"].append(np.mean(avg_correct_signatures))
+            per_time_data[time]["drops"].append(np.mean(avg_drops))
+
+            
+        _, ax = plt.subplots(figsize=(8, 6))
+        x = per_time_data[time]["cpus"]
+        colors = plt.cm.tab10(range(3))
+        linestyle_colors = {"alerts": {"color": colors[0], "linestyle": "-"}, 
+                                "signatures": {"color": colors[1], "linestyle": "--"},
+                                    "drops": {"color": colors[2], "linestyle": "-."}}
+        markers = ['o', 'v', 's']
+        for i, time in enumerate(per_time_data):
+            ax.plot(x,  per_time_data[time]["alerts"], color=linestyle_colors["alerts"]["color"], linestyle=linestyle_colors["alerts"]["linestyle"], marker=markers[i % len(markers)])
+            ax.plot(x,  per_time_data[time]["signatures"], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], marker=markers[i % len(markers)])
+            ax.plot(x,  per_time_data[time]["drops"], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], marker=markers[i % len(markers)])
+
+        handles = [
+            mlines.Line2D([], [], color=linestyle_colors["alerts"]["color"], linestyle=linestyle_colors["alerts"]["linestyle"], label='Correct Alerts'),
+            mlines.Line2D([], [], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], label='Correct Signatures'),
+            mlines.Line2D([], [], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], label='Dropped Packets'),
+        ]
+        handles.extend((mlines.Line2D([], [], color="gray", linestyle="none", marker=markers[i % len(markers)], label=f'T = {t} ms') for i, t in enumerate(per_time_data)))
+
+        ax.set_ylim(0, 105)
+        ax.set_ylabel("Percentage (%)")
+        ax.set_xlabel('$CPU_{limit}$')
+        ax.legend(handles=handles, ncol=2, bbox_to_anchor=(1, 0.35), loc="center right")
+        plt.tight_layout()
+        final_output_folder = os.path.join(output_folder, cores+"_cores")
+        os.makedirs(final_output_folder, exist_ok=True)
+        output_path = os.path.join(final_output_folder, f"proposal_configurations_{cores}_cores.png")
+        plt.savefig(output_path, dpi=400)
+        plt.close()
 
 
 def main():
@@ -483,14 +622,16 @@ def main():
     per_model_results = {}
     for folder in os.listdir(args.input_folder):
         path = os.path.join(args.input_folder, folder)
-        model = folder.split("_")[-1]
+        model = folder.split("_", 2)[-1] if folder.startswith("normal") else folder
         if not os.path.exists(path):
             print(f"Model folder {path} does not exist. Skipping.")
             continue
-
-        if model.lower() not in {"agh", "bras"}:
-            print(f"Model {model} is not AGH or BRAS. Skipping.")
+        
+        if model.lower() not in {"agh", "bras", "cicids2017_monday", "no_background"}:
+            print(f"Model {model} is not one of AGH/BRAS/CICIDS2017/no_background. Skipping.")
             continue
+
+        print(f"Processing folder {model}")
 
         if model not in per_model_results:
             per_model_results[model] = {}
@@ -501,12 +642,16 @@ def main():
         output_model_folder = os.path.join(args.output_folder, model)
         os.makedirs(output_model_folder, exist_ok=True)
         
-        plot_packets_processed_and_found(parsed_results, output_model_folder)
-        plot_cpu_usage(parsed_results, output_model_folder)
-
         plt.rcParams.update({'font.size': 14})
-        plot_heatmap_sampling(parsed_results, output_model_folder, "flow_sampling")
-        plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
+
+        # plot_cpu_usage(parsed_results, output_model_folder, model)
+        # plot_heatmap_sampling(parsed_results, output_model_folder, "flow_sampling")
+        # plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
+        plot_cpu_test(parsed_results, output_model_folder)
+
+    plt.rcParams.update(plt.rcParamsDefault)
+    plot_packets_and_alerts(per_model_results, args.output_folder)
+
 
     # alerts_appearing_after_others = 0
     # for flow_key, signatures in parsed_results["baseline"]["alerts"].items():

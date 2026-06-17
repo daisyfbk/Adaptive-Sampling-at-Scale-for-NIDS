@@ -98,48 +98,48 @@ fn read_packet_count(bpf_object: &libbpf_rs::Object, map_name: &str) -> Option<u
     CPU_USAGE_LIMIT indicates the threshold when Suricata is under the right amount of load
     - The program either should increase the sampling value (send more packets) or decrease it (send fewer packets) to reach that CPU usage 
 */
-fn compute_metrics_decision(avg_cpu_usage: f32, drops_percent: f32) -> (Decision, Decision) {
-    let cpu_decision = if avg_cpu_usage > CPU_USAGE_LIMIT {
-        Decision::CpuUsageIncrease
+fn compute_metrics_outcome(avg_cpu_usage: f32, drops_percent: f32) -> (Outcome, Outcome) {
+    let cpu_outcome = if avg_cpu_usage > CPU_USAGE_LIMIT {
+        Outcome::CpuUsageIncrease
     } else if avg_cpu_usage < CPU_USAGE_LIMIT {
-        Decision::CpuUsageDecrease
+        Outcome::CpuUsageDecrease
     } else {
-        Decision::Nothing
+        Outcome::Nothing
     };
 
-    let drops_decision = if drops_percent > 0.0 {
-        Decision::DroppedPacketsIncrease
+    let drops_outcome = if drops_percent > 0.0 {
+        Outcome::DroppedPacketsIncrease
     } else {
-        Decision::Nothing
+        Outcome::Nothing
     };
 
-    (cpu_decision, drops_decision)
+    (cpu_outcome, drops_outcome)
 }
 
-/*  Based on the decision, compute the next packets_to_sample value
+/*  Based on the outcome, compute the next packets_to_sample value
     - Nothing, keep the same value
     - CPU usage decrease, increase the sampling value (more packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more increase)
     - CPU usage increase, decrease the sampling value (fewer packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more decrease)
     - Dropped packets increase, increase the sampling value by a factor of 3, reducing the number of packets significantly
 */
-fn next_packets_to_sample_from_decision(current_packets_to_sample: u32, decision: Decision, drops_percent: f32, current_cpu_usage: f32) -> u32 {
-    match decision {
-        Decision::Nothing => current_packets_to_sample,
-        Decision::CpuUsageDecrease => {
+fn next_packets_to_sample_from_outcome(current_packets_to_sample: u32, outcome: Outcome, drops_percent: f32, current_cpu_usage: f32) -> u32 {
+    match outcome {
+        Outcome::Nothing => current_packets_to_sample,
+        Outcome::CpuUsageDecrease => {
             let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-            let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)) as u32;
-            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease decision. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+            let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)).ceil() as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease outcome. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
             new_value
         }
-        Decision::CpuUsageIncrease => {
+        Outcome::CpuUsageIncrease => {
             let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-            let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)) as u32;
-            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
+            let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)).ceil() as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase outcome. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)
         }
-        Decision::DroppedPacketsIncrease => {
-            let  new_value = (current_packets_to_sample as f32 * (1.0 - drops_percent / 100.0).powi(2)) as u32;
-            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets decision. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - drops_percent / 100.0).powi(2), drops_percent, current_packets_to_sample, new_value);
+        Outcome::DroppedPacketsIncrease => {
+            let  new_value = (current_packets_to_sample as f32 * (1.0 - drops_percent / 100.0).powi(2)).ceil() as u32;
+            println!("(Info) Multiplying packets_to_sample by {} due to dropped packets outcome. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - drops_percent / 100.0).powi(2), drops_percent, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)
         }
     }
@@ -220,7 +220,7 @@ fn main() {
         let packets_in_previous_window = total_packets.saturating_sub(previous_total_packets);
 
         if packets_in_previous_window == 0 {
-            println!("(Info) No packets observed in the previous window. Skipping monitoring and decision process for this window.");
+            println!("(Info) No packets observed in the previous window. Skipping monitoring and outcome process for this window.");
             continue;
         }
 
@@ -240,13 +240,13 @@ fn main() {
             break;
         }
 
-        let (cpu_usage_decision, dropped_pkts_decision) = compute_metrics_decision(avg_cpu_usage, drops_percent);
-        let decision = max(cpu_usage_decision, dropped_pkts_decision);
-        println!("(Info & Decision) Average CPU usage {:.2}%, Drops percentage {}%, Packets in previous window {}, Packets to sample {}, Decision {:?}", 
-            avg_cpu_usage, drops_percent, packets_in_previous_window, packets_to_sample, decision);
+        let (cpu_usage_outcome, dropped_pkts_outcome) = compute_metrics_outcome(avg_cpu_usage, drops_percent);
+        let outcome = max(cpu_usage_outcome, dropped_pkts_outcome);
+        println!("(Info & Outcome) Average CPU usage {:.2}%, Drops percentage {}%, Packets in previous window {}, Packets to sample {}, Outcome {:?}", 
+            avg_cpu_usage, drops_percent, packets_in_previous_window, packets_to_sample, outcome);
 
-        packets_to_sample = next_packets_to_sample_from_decision(packets_to_sample, decision, drops_percent, avg_cpu_usage);
-        println!("(Decision) Updated packets_to_sample for the next window: {}", packets_to_sample);
+        packets_to_sample = next_packets_to_sample_from_outcome(packets_to_sample, outcome, drops_percent, avg_cpu_usage);
+        println!("(Outcome) Updated packets_to_sample for the next window: {}", packets_to_sample);
 
         previous_total_packets = total_packets;
     }

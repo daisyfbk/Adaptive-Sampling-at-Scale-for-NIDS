@@ -6,10 +6,10 @@ import matplotlib.pyplot as plt
 from parsing_files import parse_folders
 
 def plot_flow_sampling_limitations(parsed_results, output_folder):
-    strategies = ["flow_packet_sample_500_60", "flow_packet_sample_500_15", 
+    strategies = ["flow_packet_sample_1000_60", "flow_packet_sample_1000_15", 
                     "flow_packet_sample_50_60", "flow_packet_sample_50_15", 
                         "flow_packet_sample_10_60", "flow_packet_sample_10_15"]
-    strategies_names = ["FP N=500, T=60s", "FP N=500, T=15s", "FP N=50, T=60s", "FP N=50, T=15s", "FP N=10, T=60s", "FP N=10, T=15s"]
+    strategies_names = ["P-FS N=1000, R=60s", "P-FS N=1000, R=15s", "P-FS N=50, R=60s", "P-FS N=50, R=15s", "P-FS N=10, R=60s", "P-FS N=10, R=15s"]
 
     model_names = [name for name in sorted(parsed_results.keys(), key=str.lower) if name.lower() in {"agh", "bras"}]
     shared_cores = set(parsed_results[model_names[0]].keys()) - {"baseline"}
@@ -20,7 +20,8 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
     for cores in shared_cores: 
         fig, ax = plt.subplots(figsize=(10, 6))
 
-        for model_name in model_names:
+        colors = plt.cm.tab10(range(2))
+        for i, model_name in enumerate(model_names):
             model_results = parsed_results[model_name]
             baseline_signatures = set(model_results["baseline"]["unique_signatures"])
             baseline_alerts = set(model_results["baseline"]["unique_alerts"])
@@ -42,8 +43,8 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
                 found_alerts_std.append(np.std(alert_values) if alert_values else 0.0)
 
             model_label = model_name.upper()
-            model_color = "royalblue" if model_name.lower() == "agh" else "orangered"
-            model_marker = "o" if model_name.lower() == "agh" else "s"
+            model_color = colors[i]
+            model_marker = "o" if model_name.lower() == "agh" else "v"
 
             ax.plot(x, found_signatures_pct, marker=model_marker, linestyle="-", linewidth=2.2, color=model_color, label=f"{model_label} Signatures")
             ax.fill_between(x, np.array(found_signatures_pct) - np.array(found_signatures_std), np.array(found_signatures_pct) + np.array(found_signatures_std), color=model_color, alpha=0.15)
@@ -62,7 +63,7 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
         plt.tight_layout()
         os.makedirs(output_folder, exist_ok=True)
         output_path = os.path.join(output_folder, f"flow_sampling_limitations_agh_bras_{cores}_cores.png")
-        plt.savefig(output_path)
+        plt.savefig(output_path, dpi=400)
         plt.close(fig)
 
 

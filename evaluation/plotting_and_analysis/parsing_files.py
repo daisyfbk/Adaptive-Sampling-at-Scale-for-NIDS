@@ -208,6 +208,7 @@ def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse
         if cores == "baseline":
             continue
 
+        print(f"Parsing results for {cores} cores in {cores_folder}...")
         process_non_baseline(cores_folder, cores, parsed_results, folders_to_skip=folders_to_skip)
     return parsed_results
 

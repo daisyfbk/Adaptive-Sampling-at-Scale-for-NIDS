@@ -504,7 +504,7 @@ logging:
 af-packet:
   - interface: default
     # Number of receive threads. "auto" uses the number of cores
-    threads: 8 
+    threads: 16 
     # Default clusterid. AF_PACKET will load balance packets based on flow.
     cluster-id: 99
     cluster-type: cluster_qm # cluster_round_robin,cluster_flow, cluster_qm
@@ -1568,9 +1568,9 @@ threading:
   #
   cpu-affinity:
     management-cpu-set:
-      cpu: [ 7-10 ]  
+      cpu: [ 9-10 ]  
     worker-cpu-set:
-      cpu: [ 11-18 ]
+      cpu: [ 11-26 ]
       mode: "exclusive"
       prio:
         # low: [ 13 ]

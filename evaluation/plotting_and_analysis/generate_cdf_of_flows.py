@@ -1,3 +1,4 @@
+from cProfile import label
 import os
 import argparse
 import numpy as np
@@ -30,7 +31,7 @@ def plot_cdf(packets, output_file):
     unique_sizes, flows_per_size = np.unique(sorted_packets, return_counts=True)
     packets_per_flowsize = unique_sizes * flows_per_size
     cdf_packet_share = np.cumsum(packets_per_flowsize) / np.sum(packets_per_flowsize)
-    ax1.step(unique_sizes, cdf_packet_share, where='post', label='Packet-share', linewidth=3)
+    ax1.plot(unique_sizes, cdf_packet_share, linestyle="--", label='Packet-share', linewidth=3)
 
     ax1.set_xlabel('Packets')
     ax1.set_ylabel('CDF')
@@ -39,7 +40,7 @@ def plot_cdf(packets, output_file):
     ax1.legend(loc='lower right', fontsize=12)
     
     plt.tight_layout()
-    plt.savefig(output_file)
+    plt.savefig(output_file, dpi=400)
     print(f"Plot saved to {output_file}")
 
 if __name__ == '__main__':

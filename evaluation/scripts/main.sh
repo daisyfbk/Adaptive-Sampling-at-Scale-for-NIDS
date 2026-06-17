@@ -43,16 +43,16 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8) #  8 16
+suricata_threads=(16) #  16
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
 # Experiment settings
-loops=5
+loops=1
 time_to_monitor=100
 time_to_run=60
 
-flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10") #  "4000000_CICIDS2017_Monday.txt 30"
+flows_file_configs=("4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10") #  "4000000_AGH.txt 35"  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -66,8 +66,9 @@ done
 
 queue_packet_sample_configs=("20" "2")
 
-proposal_cpu_thresholds=("75.0" "70.0" "65.0") # "75.0" "70.0" "65.0"
-proposal_monitoring_iterval_ms=( "250" "500" "1000") # "250" "500" "1000"
+#proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+proposal_cpu_thresholds=("60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+proposal_monitoring_iterval_ms=("250" "500" "1000") # "250" "500" "1000"
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -87,9 +88,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            # if [[ $sampling_mode != *"proposal"* ]]; then
-            #     continue
-            # fi
+            if [[ $sampling_mode != *"proposal"* ]]; then
+                continue
+            fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")
