@@ -5,6 +5,8 @@ import matplotlib.pyplot as plt
 
 from parsing_files import parse_folders
 
+colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#a537c8"]
+
 def plot_flow_sampling_limitations(parsed_results, output_folder):
     strategies = ["flow_packet_sample_1000_60", "flow_packet_sample_1000_15", 
                     "flow_packet_sample_50_60", "flow_packet_sample_50_15", 
@@ -20,7 +22,6 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
     for cores in shared_cores: 
         fig, ax = plt.subplots(figsize=(10, 6))
 
-        colors = plt.cm.tab10(range(2))
         for i, model_name in enumerate(model_names):
             model_results = parsed_results[model_name]
             baseline_signatures = set(model_results["baseline"]["unique_signatures"])
@@ -54,10 +55,10 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
 
         # ax.set_xlabel("Strategies")
         ax.set_ylabel("Correctly Identified (%)")
-        ax.set_ylim(0, 105)
+        ax.set_ylim(-5, 105)
         ax.set_xticks(x)
         ax.set_xticklabels(strategies_names, rotation=25, ha="center")
-        ax.grid(True, axis="y", alpha=0.3)
+        ax.grid(True, alpha=0.4)
         ax.legend(handlelength=3.5, loc="lower right", fontsize=12)
 
         plt.tight_layout()

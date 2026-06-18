@@ -10,6 +10,8 @@ import matplotlib.lines as mlines
 
 from parsing_files import parse_folders
 
+colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#9467bd"]
+
 
 def get_strategies_and_names(parsed_results, cores, amt=10):
     strategies = sorted(
@@ -38,7 +40,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
-            strategies_names.append(f"QP N=1/{n}")
+            strategies_names.append(f"QS N=1/{n}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
@@ -148,12 +150,12 @@ def __mark_best_strategy(ax, x, metric, mode="alerts"):
 
 def __combined_metric_legend_handles():
     return [
-        Patch(facecolor="#F5ED03", alpha=0.8, label="Packets Not RX by OS"),
-        Patch(facecolor="#6490E3", alpha=0.8, label="Packets Filtered by XDP"),
+        Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Not RX by OS"),
+        Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered by XDP"),
         Patch(facecolor="#FA5C06", alpha=0.8, label="Packets Dropped by Suricata"),
-        Patch(facecolor="#59a14f", alpha=0.8, label="Packets Processed"),
-        Line2D([0], [0], color="green", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
-        Line2D([0], [0], color="green", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
+        Patch(facecolor="#318526", alpha=0.8, label="Packets Processed"),
+        Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
+        Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
     ]
 
 
@@ -177,23 +179,24 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
     ax.patch.set_alpha(0.0)
 
     # Left axis: correctly identified metrics.
-    ax.set_ylabel('Correctly Identified (%)', color='green')
-    ax.tick_params(axis='y', labelcolor='green')
+    ax.set_ylabel('Correctly Identified (%)', color="darkgreen")
+    ax.tick_params(axis='y', labelcolor="darkgreen")
     ax.set_ylim(0, 105)
 
-    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color='green', marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
-    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color='green', marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
+    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color="darkgreen", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
+    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color="darkgreen", marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
 
     if metrics["found_signatures"]:
         __mark_best_strategy(ax, x, metrics["found_signatures"], mode="signatures")
     if metrics["found_alerts"]:
         __mark_best_strategy(ax, x, metrics["found_alerts"])
 
+    
     # Right axis: packet breakdown.
-    ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color="#59a14f", alpha=0.8, label='Packets Processed')
-    ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color="#FA5C06", alpha=0.8, label='Packets Dropped by Suricata')
-    ax2.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color="#6490E3", alpha=0.8, label='Packets Filtered by XDP')
-    ax2.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color="#F5ED03", alpha=0.8, label='Packets Not RX by OS')
+    ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color=colors[0], alpha=0.8, label='Packets Processed')
+    ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
+    ax2.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
+    ax2.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by OS')
     ax2.set_ylabel('Packets (%)', color='black')
     ax2.tick_params(axis='y', labelcolor='black')
     ax2.set_ylim(0, 105)
@@ -203,7 +206,9 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
         ax.set_xticklabels(strategies_names, rotation=20, ha='center')
     else:
         ax.set_xticklabels([])
-    ax.grid(True, alpha=0.3, axis='y')
+
+    ax.set_axisbelow(True)
+    ax.grid(True, axis='y', alpha=0.4)
 
     if model_label:
         __add_model_legend(ax, model_label)
@@ -351,10 +356,10 @@ def plot_alerts_vs_baseline(parsed_results, output_folder):
         ax.set_xlabel("Strategies")
         ax.set_ylabel("Compared to Baseline (%)")
         ax.set_title(f"Alert Metrics vs Baseline - Cores: {cores}")
-        ax.set_ylim(0, 105)
+        ax.set_ylim(-5, 105)
         ax.set_xticks(x)
         ax.set_xticklabels(strategies_names, rotation=50, ha="center")
-        ax.grid(True, axis="y", alpha=0.3)
+        ax.grid(True, axis="y", alpha=0.4)
         ax.legend()
 
         plt.tight_layout()
@@ -421,7 +426,7 @@ def plot_cpu_usage(parsed_results, output_folder, model):
             ax.plot(avg_cpu_usage_per_second, label=strategies_names[idx], 
                     color=color, marker=marker, markevery=max(1, len(avg_cpu_usage_per_second)//10))
 
-        ax.set_ylim(0, 105)
+        ax.set_ylim(-5, 105)
         ax.set_xlabel('Time (s)')
         ax.set_ylabel('Avg. CPU Usage (%)')
         ax.set_title(f'CPU Usage Timeline - Cores: {cores}')
@@ -579,7 +584,6 @@ def plot_cpu_test(parsed_results, output_folder):
             
         _, ax = plt.subplots(figsize=(8, 6))
         x = per_time_data[time]["cpus"]
-        colors = plt.cm.tab10(range(3))
         linestyle_colors = {"alerts": {"color": colors[0], "linestyle": "-"}, 
                                 "signatures": {"color": colors[1], "linestyle": "--"},
                                     "drops": {"color": colors[2], "linestyle": "-."}}
@@ -594,12 +598,13 @@ def plot_cpu_test(parsed_results, output_folder):
             mlines.Line2D([], [], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], label='Correct Signatures'),
             mlines.Line2D([], [], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], label='Dropped Packets'),
         ]
-        handles.extend((mlines.Line2D([], [], color="gray", linestyle="none", marker=markers[i % len(markers)], label=f'T = {t} ms') for i, t in enumerate(per_time_data)))
+        handles.extend((mlines.Line2D([], [], color="gray", linestyle="none", marker=markers[i % len(markers)], label=f'$T$ = {t}ms') for i, t in enumerate(per_time_data)))
 
-        ax.set_ylim(0, 105)
+        ax.set_ylim(-5, 105)
         ax.set_ylabel("Percentage (%)")
         ax.set_xlabel('$CPU_{limit}$')
         ax.legend(handles=handles, ncol=2, bbox_to_anchor=(1, 0.35), loc="center right")
+        ax.grid(True, alpha=0.4)
         plt.tight_layout()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
         os.makedirs(final_output_folder, exist_ok=True)
