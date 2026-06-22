@@ -4,15 +4,12 @@ results/
 *pcaps/
 
 graphs/
-rulesets_filter/
-rulesets/
-segmenting_pcaps/
 
 debug
 target
 *.o
 flow-models/
 testing/
-
+__pycache__/
 
 csv_flow.csv

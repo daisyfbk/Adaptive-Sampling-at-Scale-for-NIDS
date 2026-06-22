@@ -17,6 +17,8 @@ fi
 
 source_folder="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 
+echo "Source folder: $source_folder"
+
 ### "Outside" side settings where no suricata runs
 tx_host="rising"
 tx_ip="10.231.0.101"
@@ -31,11 +33,11 @@ trex_experiments_folder="~/trex_code/"
 ### "Suricata" side settings where suricata runs
 suricata_interface="ens1f0np0"
 
-ebpf_sampling_folder=$source_folder"/../../sampling/"
+ebpf_sampling_folder=$source_folder"/../../baseline_strategies/"
 proposal_folder=$source_folder"/../../proposal/"
 
 config=$source_folder/../etc/config/suricata_af_packet.yaml
-ruleset=$source_folder/../etc/rulesets/emerging-all.rules
+ruleset=$source_folder/../../rulesets/emerging-all.rules
 
 rx_nic_cores="9-47"
 rx_nic_cores_num=39
@@ -43,16 +45,17 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(16) #  16
+suricata_threads=(8 16)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
 # Experiment settings
-loops=1
+loops=5
 time_to_monitor=100
 time_to_run=60
+time_to_send_pcaps=50
 
-flows_file_configs=("4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10") #  "4000000_AGH.txt 35"  "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10"
+flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
 stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
 
 # Sampling configurations (packets window_size)
@@ -66,9 +69,12 @@ done
 
 queue_packet_sample_configs=("20" "2")
 
-#proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-proposal_cpu_thresholds=("60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-proposal_monitoring_iterval_ms=("250" "500" "1000") # "250" "500" "1000"
+# Proposal configurations (CPU threshold, monitoring interval) for CPU test
+# proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+# proposal_monitoring_iterval_ms=("250" "500" "1000")
+
+proposal_cpu_thresholds=("75.0")
+proposal_monitoring_iterval_ms=("1000")
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -88,7 +94,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"proposal"* ]]; then
+            if [[ $sampling_mode != *"flow_packet_sample"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -149,14 +155,13 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
                     # Start sampling/proposal if needed
                     if [[ $sampling_mode != *"proposal"* && -v sampling_config_file ]]; then
-                        cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
-                        # --save-flow-sizes $output_folder_final
-                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                        cargo build -r --manifest-path $ebpf_sampling_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/release/baseline_strategies -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* && -v sampling_config_file ]]; then
                         echo $proposal_folder
-                        cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
+                        cargo build -r --manifest-path $proposal_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $proposal_folder/target/release/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     fi
                     
@@ -171,7 +176,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     echo "Sending Traffic with TCPReplay..."
-                    time_to_send_pcaps=50
                     time_to_wait_pcaps=15
                     # AGH takes longer for TREX to start sending, so we set a longer waiting time for the pcaps to be sent
                     if [[ "$flows_file" == *"AGH"* ]]; then
@@ -187,7 +191,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/etc/trex/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
+                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
                     fi
                     
                     wait $tcpreplay_pid
@@ -233,6 +237,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    exit
                 done
             done    
         done

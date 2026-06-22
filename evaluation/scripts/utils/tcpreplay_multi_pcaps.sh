@@ -1,5 +1,3 @@
-#!/bin/bash
-
 if [[ "$#" -ne 5 ]]; then
     echo "Usage: $0 <pcap_folder> <interface> <wait_time> <target_seconds> <output_folder>"
     exit 1

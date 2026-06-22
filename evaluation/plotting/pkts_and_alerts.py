@@ -43,8 +43,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             strategies_names.append(f"QS N=1/{n}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
-            # strategies_names.append(f"{split_text[0].title()}\n{split_text[1].replace('_', ' ').title()}")
-            strategies_names.append("Proposal")
+            strategies_names.append("Our Work")
         
     return strategies[:amt], strategies_names[:amt]
 
@@ -280,94 +279,6 @@ def plot_packets_and_alerts(per_model_results, output_folder):
             fig_shared.tight_layout(rect=[0.015, 0, 1, 0.93])
             plt.savefig(output_path_shared, dpi=400)
             plt.close(fig_shared)
-
-
-# Measure the number of correct and missed alerts compared to the baseline
-def __original_alerts_to_baseline(baseline_alerts, strategy_alerts):
-    correct_alerts = 0
-    missed_alerts = 0
-
-    for flow, signatures in baseline_alerts.items():
-        if flow in strategy_alerts:
-            strategy_signatures = strategy_alerts[flow]
-            for signature in signatures.keys():
-                if signature in strategy_signatures:
-                    difference = signatures[signature] - strategy_signatures[signature]
-                    if difference > 0:
-                        correct_alerts += strategy_signatures[signature]
-                        missed_alerts += difference
-                    else:
-                        correct_alerts += signatures[signature]
-                else:
-                    missed_alerts += signatures[signature]
-        else:
-            for signature in signatures.keys():
-                missed_alerts += signatures[signature]
-
-    return correct_alerts, missed_alerts
-
-def plot_alerts_vs_baseline(parsed_results, output_folder):
-    baseline_alerts = parsed_results["baseline"].get("alerts", {})
-    baseline_unique_alerts = parsed_results["baseline"].get("unique_alerts", set())
-    baseline_unique_signatures = parsed_results["baseline"].get("unique_signatures", set())
-
-    for cores in sorted(parsed_results.keys()):
-        if cores == "baseline":
-            continue
-
-        strategies, strategies_names = get_strategies_and_names(parsed_results, cores)
-        x = np.arange(len(strategies))
-
-        total_alerts_pct, total_alerts_std = [], []
-        unique_alerts_pct, unique_alerts_std = [], []
-        unique_signatures_mode_pct = []
-
-        for strategy in strategies:
-            total_alerts, unique_alert_values, unique_signature_values = [], [], []
-
-            for run_data in parsed_results[cores][strategy]:
-                correct_alerts, missed_alerts = __original_alerts_to_baseline(baseline_alerts, run_data.get("alerts", {}))
-                total_alerts_vs_baseline = (correct_alerts / (correct_alerts + missed_alerts)) * 100 if (correct_alerts + missed_alerts) > 0 else 0
-                total_alerts.append(total_alerts_vs_baseline)
-
-                correct_unique_alerts = len(run_data.get("unique_alerts", set()) & baseline_unique_alerts)
-                unique_alerts_vs_baseline = (correct_unique_alerts / len(baseline_unique_alerts) * 100) if baseline_unique_alerts else 0
-                unique_alert_values.append(unique_alerts_vs_baseline)
-
-                correct_unique_signatures = len(run_data.get("unique_signatures", set()) & baseline_unique_signatures)
-                unique_signature_values.append(correct_unique_signatures)
-
-            mean_value, std_value = __mean_std(total_alerts)
-            total_alerts_pct.append(mean_value)
-            total_alerts_std.append(std_value)
-
-            mean_value, std_value = __mean_std(unique_alert_values)
-            unique_alerts_pct.append(mean_value)
-            unique_alerts_std.append(std_value)
-
-            mode_percentage = (stats.mode(unique_signature_values).mode / len(baseline_unique_signatures) * 100) if baseline_unique_signatures else 0
-            unique_signatures_mode_pct.append(mode_percentage)
-
-        _, ax = plt.subplots(figsize=(12, 6))
-        ax.errorbar(x, total_alerts_pct, yerr=total_alerts_std, marker="o", linewidth=2.2, color="#e15759", capsize=4, label="Total Alerts (Mean)")
-        ax.errorbar(x, unique_alerts_pct, yerr=unique_alerts_std, marker="s", linewidth=2.2, color="#4e79a7", capsize=4, label="Unique Alerts (Mean)")
-        ax.plot(x, unique_signatures_mode_pct, marker="^", linewidth=2.2, color="#59a14f", label="Unique Signatures (Mode)")
-
-        ax.set_xlabel("Strategies")
-        ax.set_ylabel("Compared to Baseline (%)")
-        ax.set_title(f"Alert Metrics vs Baseline - Cores: {cores}")
-        ax.set_ylim(-5, 105)
-        ax.set_xticks(x)
-        ax.set_xticklabels(strategies_names, rotation=50, ha="center")
-        ax.grid(True, axis="y", alpha=0.4)
-        ax.legend()
-
-        plt.tight_layout()
-        final_output_folder = os.path.join(output_folder, cores+"_cores")
-        os.makedirs(final_output_folder, exist_ok=True)
-        output_path = os.path.join(final_output_folder, f"alerts_comparison_vs_baseline_{cores}_cores.png")
-        plt.savefig(output_path)
-        plt.close()
 
 def plot_cpu_usage(parsed_results, output_folder, model):
     # Colors for strategy types
@@ -617,6 +528,7 @@ def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
+    parser.add_argument('--plot_cpu', action='store_false', help='Whether to plot CPU usage timelines')
     
     args = parser.parse_args()
 
@@ -649,25 +561,15 @@ def main():
         
         plt.rcParams.update({'font.size': 14})
 
-        # plot_cpu_usage(parsed_results, output_model_folder, model)
-        # plot_heatmap_sampling(parsed_results, output_model_folder, "flow_sampling")
-        # plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
-        plot_cpu_test(parsed_results, output_model_folder)
+        if args.plot_cpu:
+            plot_cpu_test(parsed_results, output_model_folder)
+        else:
+            plot_cpu_usage(parsed_results, output_model_folder, model)
+            plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
+
 
     plt.rcParams.update(plt.rcParamsDefault)
     plot_packets_and_alerts(per_model_results, args.output_folder)
-
-
-    # alerts_appearing_after_others = 0
-    # for flow_key, signatures in parsed_results["baseline"]["alerts"].items():
-    #     alerts_appearing_after_others += len(signatures) - 1
-
-    # print(f"Flows with alerts: {len(parsed_results['baseline']['alerts'])}")
-    # print(f"Total unique alerts in baseline: {len(parsed_results['baseline']['unique_alerts'])}")
-    # print(f"Unique alerts appearing after others: {alerts_appearing_after_others}")
-
-        
-
 
 if __name__ == '__main__':
     main()

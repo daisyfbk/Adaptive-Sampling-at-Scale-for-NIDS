@@ -1,5 +1,5 @@
 [package]
-name = "sampling"
+name = "baseline_strategies"
 version = "0.1.0"
 edition = "2024"
 

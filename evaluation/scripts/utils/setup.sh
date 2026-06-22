@@ -1,7 +1,5 @@
 #!/bin/bash
 
-trex_config_file=/etc/trex_cfg.yaml
-
 if [ "$#" -ne 3 ]; then
     echo "Usage: $0 <suricata_interface> <rx_nic_cores_num> <rx_nic_cores> <sampling_config_folder>"
     exit 1

@@ -1,3 +1,5 @@
+#!/usr/bin/env python
+
 import sys
 
 sys.path.append("/opt/trex/v3.08/trex_client/interactive/trex/examples/stl/")
