@@ -20,9 +20,9 @@ source_folder="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 echo "Source folder: $source_folder"
 
 ### "Outside" side settings where no suricata runs
-tx_host="rising"
-tx_ip="10.231.0.101"
-tx_interface="ens16f1np1"
+tx_host=<USERNAME>
+tx_ip=<IP_ADDRESS>
+tx_interface=<TX_INTERFACE>
 
 tcpreplay_cores="1-4"
 trex_cores="2-7"
@@ -31,7 +31,7 @@ trex_folder="/opt/trex/v3.08/"
 trex_experiments_folder="~/trex_code/"
 
 ### "Suricata" side settings where suricata runs
-suricata_interface="ens1f0np0"
+suricata_interface="<SURICATA_INTERFACE>"
 
 ebpf_sampling_folder=$source_folder"/../../baseline_strategies/"
 proposal_folder=$source_folder"/../../proposal/"
@@ -95,7 +95,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            if [[ $sampling_mode != *"proposal"* ]]; then
+            if [[ $sampling_mode != *"flow_packet_sample"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
