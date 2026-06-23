@@ -69,7 +69,7 @@ done
 
 queue_packet_sample_configs=("20" "2")
 
-# Proposal configurations (CPU threshold, monitoring interval) for CPU test
+### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
 # proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
 # proposal_monitoring_iterval_ms=("250" "500" "1000")
 
@@ -94,7 +94,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
         
         for sampling_mode in "${stategies[@]}"; do
-            if [[ $sampling_mode != *"flow_packet_sample"* ]]; then
+            ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
+            if [[ $sampling_mode != *"proposal"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -155,13 +156,13 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
                     # Start sampling/proposal if needed
                     if [[ $sampling_mode != *"proposal"* && -v sampling_config_file ]]; then
-                        cargo build -r --manifest-path $ebpf_sampling_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/release/baseline_strategies -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                        cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/baseline_strategies -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     elif [[ $sampling_mode == *"proposal"* && -v sampling_config_file ]]; then
                         echo $proposal_folder
-                        cargo build -r --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/release/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
+                        cargo build --manifest-path $proposal_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     fi
                     
@@ -237,8 +238,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    exit
                 done
+                exit
             done    
         done
     done
