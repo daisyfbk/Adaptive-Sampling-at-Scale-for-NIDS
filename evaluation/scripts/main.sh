@@ -1,14 +1,16 @@
 #!/bin/bash
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 <mode> <output_folder>"
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "Usage: $0 <mode> <output_folder> <loops>" 
     echo "  mode: no_background | normal"
     echo "  output_folder: path to the output folder"
+    echo "  loops: number of loops to run (default: 1)"
     exit 1
 fi
 
 mode=$1
 output_folder=$2
+loops=${3:-1}
 
 if [[ "$mode" != "no_background" && "$mode" != "normal" ]]; then
     echo "Invalid mode: $mode. Must be one of: no_background or normal"
@@ -20,9 +22,9 @@ source_folder="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 echo "Source folder: $source_folder"
 
 ### "Outside" side settings where no suricata runs
-tx_host=<USERNAME>
-tx_ip=<IP_ADDRESS>
-tx_interface=<TX_INTERFACE>
+tx_host="rising"
+tx_ip="10.231.0.101"
+tx_interface="ens16f1np1"
 
 tcpreplay_cores="1-4"
 trex_cores="2-7"
@@ -31,12 +33,12 @@ trex_folder="/opt/trex/v3.08/"
 trex_experiments_folder="~/trex_code/"
 
 ### "Suricata" side settings where suricata runs
-suricata_interface="<SURICATA_INTERFACE>"
+suricata_interface="ens1f0np0"
 
 ebpf_sampling_folder=$source_folder"/../../baseline_strategies/"
 proposal_folder=$source_folder"/../../proposal/"
 
-config=$source_folder/../etc/config/suricata_af_packet.yaml
+config=$source_folder/../etc/config/suricata.yaml
 ruleset=$source_folder/../../rulesets/emerging-all.rules
 
 rx_nic_cores="9-47"
@@ -45,18 +47,17 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8 16)
+suricata_threads=(8) # Need to fix pf_ring to intergrate this, hash table size 16)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
 # Experiment settings
-loops=5
 time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
 
 flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
-stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample") # Keep this order
+stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample" "braun") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
@@ -82,7 +83,7 @@ for threshold in "${proposal_cpu_thresholds[@]}"; do
 done
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
-echo "Starting performance experiment --- Mode: $mode; Ruleset: $ruleset; config: $config;\n"
+echo "Starting performance experiment --- Mode: $mode; Loops: $loops; Ruleset: $ruleset; config: $config;\n"
 for flows_file_config in "${flows_file_configs[@]}"; do
     read -r flows_file rate <<< "$flows_file_config"
 
@@ -95,7 +96,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            if [[ $sampling_mode != *"flow_packet_sample"* ]]; then
+            if [[ $sampling_mode != *"braun"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -108,6 +109,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
             elif [[ $sampling_mode == *"proposal"* ]]; then
                 sampling_configs=("${proposal_configs[@]}")
                 sampling_config_file=$proposal_folder/src/utils/constants.rs
+            elif [[ $sampling_mode == *"braun"* ]]; then
+                sampling_configs=("dummy") # For no_sampling, use a single dummy config
+                unset sampling_config_file
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -167,7 +171,12 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     fi
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+                    if [[ $sampling_mode == *"braun"* ]]; then
+                        sudo -E numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
+                    else
+                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+
+                    fi
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     
                     echo "Starting mpstat and RX/TX monitoring..."
@@ -238,8 +247,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
+                    exit
                 done
-                exit
             done    
         done
     done
