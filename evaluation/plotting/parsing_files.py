@@ -7,6 +7,7 @@ def parse_suricata_stats_log(path, name="stats.log"):
     total_alerts = 0
     total_packets = 0    
     total_drops = 0
+    total_decoded_packets = 0
 
     stats_log_path = os.path.join(path, name)
     if os.path.exists(stats_log_path):
@@ -17,6 +18,11 @@ def parse_suricata_stats_log(path, name="stats.log"):
                     alerts_match = re.search(r'(\d+)$', line) # Search numbers
                     if alerts_match:
                         total_alerts = int(alerts_match.group(1))
+
+                if "decoder.pkts" in line:
+                    decoder_pkts_match = re.search(r'(\d+)$', line)
+                    if decoder_pkts_match:
+                        total_decoded_packets = int(decoder_pkts_match.group(1))
 
                 if "capture.kernel_drops" in line:
                     drops_match = re.search(r'(\d+)$', line)
@@ -30,7 +36,7 @@ def parse_suricata_stats_log(path, name="stats.log"):
 
                     break
     
-    return total_packets, total_drops, total_alerts
+    return total_packets, total_drops, total_alerts, total_decoded_packets
 
 def parse_eve_json(path, name="eve.json"):
     eve_file = os.path.join(path, name)
@@ -134,7 +140,7 @@ def process_baseline(input_folder, parsed_results):
         if strategy not in parsed_results:
             parsed_results[strategy] = {}
         
-        packets, drops, alerts_count = parse_suricata_stats_log(baseline_folder)
+        packets, drops, alerts_count, decoded_packets = parse_suricata_stats_log(baseline_folder)
         alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(baseline_folder)
 
         result_loop = {
@@ -170,11 +176,12 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                 if background_tx > 0:
                     total_tx_packets += background_tx
                 
-                if "no_sampling" not in strategy:
+                packets_after_xdp = parse_rx_log(final_folder_path)
+                if ("no_sampling" not in strategy) and ("cctrack" not in strategy):
                     rx_packets = parse_xdp_log(final_folder_path)
                 else:
-                    rx_packets = parse_rx_log(final_folder_path) # By default, the rx packets is the amount reported by the monitoring script
-                packets, drops, alerts_count = parse_suricata_stats_log(final_folder_path)
+                    rx_packets = packets_after_xdp # By default, the rx packets is the amount reported by the monitoring script
+                packets, drops, alerts_count, total_decoded_packets = parse_suricata_stats_log(final_folder_path)
                 alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
                 cpu_usage_list = parse_cpu_usage_log(final_folder_path)
 
@@ -182,8 +189,9 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                     "strategy": strategy,
                     "tx_packets": total_tx_packets,
                     "rx_packets": rx_packets,
-                    "packets_filtered_by_xdp": rx_packets - packets, # Packets rx by XDP/monitor minus the packet seen by suricata
-                    "packets_rx_by_suricata": packets,
+                    "packets_after_xdp": packets_after_xdp,
+                    "packets_rx_by_suricata": packets if "cctrack" not in strategy else packets + drops,
+                    "packets_decoded_by_suricata": total_decoded_packets,
                     "drops": drops,
                     "alerts_count": alerts_count,
                     "alerts": alerts_already_seen,

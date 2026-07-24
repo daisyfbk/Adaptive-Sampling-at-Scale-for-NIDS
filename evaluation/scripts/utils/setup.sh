@@ -17,3 +17,4 @@ sudo ethtool -X $suricata_interface hfunc toeplitz
 sudo ethtool -L $suricata_interface combined $rx_nic_cores_num
 sudo set_irq_affinity_cpulist.sh $rx_nic_cores $suricata_interface
 sudo ip link set dev $suricata_interface xdp off
+sudo ip link set dev $suricata_inteface promisc on

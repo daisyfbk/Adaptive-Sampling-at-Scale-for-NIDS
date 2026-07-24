@@ -47,7 +47,7 @@ rx_nic_cores_num=39
 xdp_core="9"
 
 suricata_management_core="9-10"
-suricata_threads=(8) # Need to fix pf_ring to intergrate this, hash table size 16)
+suricata_threads=(16)
 
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
@@ -55,9 +55,10 @@ bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
+cctrack_one_thread_size=8388608
 
 flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
-stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample" "braun") # Keep this order
+stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
@@ -93,10 +94,11 @@ for flows_file_config in "${flows_file_configs[@]}"; do
 
         sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
         sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
+        sed -i "/pfring:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            if [[ $sampling_mode != *"braun"* ]]; then
+            if [[ $sampling_mode != *"cctrack"* ]]; then
                 continue
             fi
             # Determine which configurations to use based on sampling mode
@@ -109,9 +111,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
             elif [[ $sampling_mode == *"proposal"* ]]; then
                 sampling_configs=("${proposal_configs[@]}")
                 sampling_config_file=$proposal_folder/src/utils/constants.rs
-            elif [[ $sampling_mode == *"braun"* ]]; then
-                sampling_configs=("dummy") # For no_sampling, use a single dummy config
-                unset sampling_config_file
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -150,6 +149,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
                     elif [[ $sampling_mode == "proposal" ]]; then
                         output_folder_final=$output_folder_temp/"proposal_${threshold}_${interval}"/"loop_$i/"
+                    elif [[ $sampling_mode == *"cctrack"* ]]; then
+                        output_folder_final=$output_folder_temp/"cctrack_${fill_level}"/"loop_$i/"
                     fi
 
                     if [[ "$0" != /* ]]; then
@@ -159,7 +160,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     rm -f "$output_folder_final"/*
 
                     # Start sampling/proposal if needed
-                    if [[ $sampling_mode != *"proposal"* && -v sampling_config_file ]]; then
+                    if [[ ( ($sampling_mode == *"queue"*) || ($sampling_mode == *"flow"*) ) && -v sampling_config_file ]]; then
                         cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
                         sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/baseline_strategies -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
@@ -171,8 +172,8 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     fi
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    if [[ $sampling_mode == *"braun"* ]]; then
-                        sudo -E numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
+                    if [[ $sampling_mode == *"cctrack"* ]]; then
+                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
                     else
                         sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
 
@@ -206,6 +207,10 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     
                     wait $tcpreplay_pid
                     scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
+
+                    if [[ "$sampling_mode" == *"proposal"* ]]; then
+                        cp /proc/net/pf_ring/*$suricata_interface* "$output_folder_final"
+                    fi
 
                     # --- Cleanup ---
                     echo "Finished sending traffic"
@@ -247,7 +252,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     
                     sleep 5
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    exit
                 done
             done    
         done

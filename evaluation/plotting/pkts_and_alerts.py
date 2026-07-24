@@ -24,7 +24,12 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
             6 if "flow_packet_sample_10_" in s else
-            8 if "proposal_75.0_1000" in s else 9
+            8 if "cctrack_0.25" in s else
+            9 if "cctrack_0.5" in s else
+            10 if "cctrack_0.75" in s else
+            11 if "proposal_75.0_1000" in s 
+            else 12
+
         )
     )
 
@@ -41,6 +46,10 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             split_text = strategy.split("_")
             n = split_text[-1]
             strategies_names.append(f"QS N=1/{n}")
+        elif "cctrack" in strategy:
+            split_text = strategy.split("_")
+            fill_level = split_text[-1]
+            strategies_names.append(f"CCTrack Fill={fill_level}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append("Our Work")
@@ -59,16 +68,16 @@ def compute_metrics(parsed_results, cores, strategies):
 
     packets_processed, packets_processed_std = [], []
     packets_dropped, packets_dropped_std = [], []
-    packets_not_rx_by_os, packets_not_rx_by_os_std = [], []
-    packets_filtered_by_xdp, packets_filtered_by_xdp_std = [], []
+    packets_not_rx_by_suricata, packets_not_rx_by_suricata_std = [], []
+    packets_filtered, packets_filtered_std = [], []
     found_signatures, found_signatures_std = [], []
     found_alerts, found_alerts_std = [], []
 
     for strategy in strategies:
         _packets_processed = []
         _packets_dropped = []
-        _packets_not_rx_by_os = []
-        _packets_filtered_by_xdp = []
+        _packets_not_rx_by_suricata = []
+        _packets_filtered = []
         _found_signatures = []
         _found_alerts = []
 
@@ -77,20 +86,32 @@ def compute_metrics(parsed_results, cores, strategies):
             if tx_packets <= 0:
                 continue
 
-            percentage_packets_processed = (int(run_data["packets_rx_by_suricata"]) - int(run_data["drops"])) / tx_packets * 100
-            _packets_processed.append(percentage_packets_processed)
+            # Suricata capture.kernel_packets (rx_packets) includes packets that were dropped by the OS before reaching Suricata
+            # This function accounts for packets that were rx by the OS but not seen by Suricata, and yet, were not dropped by it. When using PF_RING this appeared.
+            percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
+            if "cctrack" not in strategy and "no_sampling" not in strategy:
+                in_os_but_not_in_suricata = int(run_data["packets_after_xdp"]) - int(run_data["packets_rx_by_suricata"])
+                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) - in_os_but_not_in_suricata) / tx_packets * 100
+            _packets_not_rx_by_suricata.append(percentage_packets_not_rx_by_suricata)
 
+            # Packets filtered by XDP or CCTrack
+            percentage_packets_filtered = 0.0
+            if "cctrack" in strategy:
+                dropped_and_decoded = int(run_data["packets_decoded_by_suricata"]) + int(run_data["drops"])
+                percentage_packets_filtered = (int(run_data["packets_rx_by_suricata"]) - dropped_and_decoded) / tx_packets * 100
+            elif "no_sampling" not in strategy:
+                percentage_packets_filtered = (int(run_data["rx_packets"]) - int(run_data["packets_after_xdp"])) / tx_packets * 100
+            _packets_filtered.append(percentage_packets_filtered)
+
+            # Packets dropped
             percentage_packets_dropped = int(run_data["drops"]) / tx_packets * 100
             _packets_dropped.append(percentage_packets_dropped)
 
-            percentage_packets_not_rx_by_os = (tx_packets - int(run_data["rx_packets"])) / tx_packets * 100
-            _packets_not_rx_by_os.append(percentage_packets_not_rx_by_os)
-
-            if "no_sampling" in strategy:
-                _packets_filtered_by_xdp.append(0.0)
-            else:
-                percentage_packets_filtered_by_xdp = (int(run_data["rx_packets"]) - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
-                _packets_filtered_by_xdp.append(percentage_packets_filtered_by_xdp)
+            # Packets that suricata processed after filtering and dropping
+            percentage_packets_processed = (int(run_data["packets_rx_by_suricata"]) - int(run_data["drops"])) / tx_packets * 100
+            if "cctrack" in strategy:
+                percentage_packets_processed = int(run_data["packets_decoded_by_suricata"]) / tx_packets * 100 # Already includes drops
+            _packets_processed.append(percentage_packets_processed)
 
             found_signatures_percentage = float(len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100) if baseline_signatures else 0
             _found_signatures.append(found_signatures_percentage)
@@ -105,13 +126,13 @@ def compute_metrics(parsed_results, cores, strategies):
         packets_dropped.append(mean_value)
         packets_dropped_std.append(std_value)
 
-        mean_value, std_value = __mean_std(_packets_not_rx_by_os)
-        packets_not_rx_by_os.append(mean_value)
-        packets_not_rx_by_os_std.append(std_value)
+        mean_value, std_value = __mean_std(_packets_not_rx_by_suricata)
+        packets_not_rx_by_suricata.append(mean_value)
+        packets_not_rx_by_suricata_std.append(std_value)
 
-        mean_value, std_value = __mean_std(_packets_filtered_by_xdp)
-        packets_filtered_by_xdp.append(mean_value)
-        packets_filtered_by_xdp_std.append(std_value)
+        mean_value, std_value = __mean_std(_packets_filtered)
+        packets_filtered.append(mean_value)
+        packets_filtered_std.append(std_value)
 
         mean_value, std_value = __mean_std(_found_signatures)
         found_signatures.append(mean_value)
@@ -126,10 +147,10 @@ def compute_metrics(parsed_results, cores, strategies):
         "packets_processed_std": packets_processed_std,
         "packets_dropped": packets_dropped,
         "packets_dropped_std": packets_dropped_std,
-        "packets_not_rx_by_os": packets_not_rx_by_os,
-        "packets_not_rx_by_os_std": packets_not_rx_by_os_std,
-        "packets_filtered_by_xdp": packets_filtered_by_xdp,
-        "packets_filtered_by_xdp_std": packets_filtered_by_xdp_std,
+        "packets_not_rx_by_suricata": packets_not_rx_by_suricata,
+        "packets_not_rx_by_suricata_std": packets_not_rx_by_suricata_std,
+        "packets_filtered": packets_filtered,
+        "packets_filtered_std": packets_filtered_std,
         "found_signatures": found_signatures,
         "found_signatures_std": found_signatures_std,
         "found_alerts": found_alerts,
@@ -149,8 +170,8 @@ def __mark_best_strategy(ax, x, metric, mode="alerts"):
 
 def __combined_metric_legend_handles():
     return [
-        Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Not RX by OS"),
-        Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered by XDP"),
+        Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Not RX by Suricata"),
+        Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered"),
         Patch(facecolor="#FA5C06", alpha=0.8, label="Packets Dropped by Suricata"),
         Patch(facecolor="#318526", alpha=0.8, label="Packets Processed"),
         Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
@@ -189,13 +210,12 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
         __mark_best_strategy(ax, x, metrics["found_signatures"], mode="signatures")
     if metrics["found_alerts"]:
         __mark_best_strategy(ax, x, metrics["found_alerts"])
-
     
     # Right axis: packet breakdown.
     ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color=colors[0], alpha=0.8, label='Packets Processed')
     ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
-    ax2.bar(x, metrics["packets_filtered_by_xdp"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_by_xdp_std"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
-    ax2.bar(x, metrics["packets_not_rx_by_os"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered_by_xdp"])], yerr=metrics["packets_not_rx_by_os_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by OS')
+    ax2.bar(x, metrics["packets_filtered"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_std"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
+    ax2.bar(x, metrics["packets_not_rx_by_suricata"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered"])], yerr=metrics["packets_not_rx_by_suricata_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
     ax2.set_ylabel('Packets (%)', color='black')
     ax2.tick_params(axis='y', labelcolor='black')
     ax2.set_ylim(0, 105)
@@ -286,6 +306,7 @@ def plot_cpu_usage(parsed_results, output_folder, model):
         "no_sampling": "royalblue",
         "flow_packet_sample": "wheat",
         "queue_packet_sample": "#59a14f",
+        "cctrack": "orange",
         "proposal": "firebrick"
     }
     # Markers to differentiate configurations within the same strategy type
@@ -320,6 +341,8 @@ def plot_cpu_usage(parsed_results, output_folder, model):
                 strategy_type = "flow_packet_sample"
             elif "queue_packet_sample" in strategy:
                 strategy_type = "queue_packet_sample"
+            elif "cctrack" in strategy:
+                strategy_type = "cctrack"
             elif "proposal" in strategy:
                 strategy_type = "proposal"
             else:
@@ -528,7 +551,7 @@ def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder', required=True)
     parser.add_argument('-o', '--output_folder', type=str, help='Path to output folder', required=True)
-    parser.add_argument('--plot_cpu', action='store_false', help='Whether to plot CPU usage timelines')
+    parser.add_argument('--plot_cpu', action='store_true', help='Whether to plot CPU usage timelines')
     
     args = parser.parse_args()
 
