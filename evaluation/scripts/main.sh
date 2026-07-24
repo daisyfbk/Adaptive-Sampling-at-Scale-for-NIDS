@@ -208,7 +208,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $tcpreplay_pid
                     scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
 
-                    if [[ "$sampling_mode" == *"proposal"* ]]; then
+                    if [[ "$sampling_mode" == *"cctrack"* ]]; then
                         cp /proc/net/pf_ring/*$suricata_interface* "$output_folder_final"
                     fi
 
