@@ -17,7 +17,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
     strategies = sorted(
         parsed_results[cores].keys(),
         key=lambda s: (
-            0 if s == "no_sampling" else
+            0 if "no_sampling" in s else
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
             3 if "flow_packet_sample_1000_" in s else
@@ -35,7 +35,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
 
     strategies_names = []
     for strategy in strategies:
-        if strategy == "no_sampling":
+        if "no_sampling" in strategy:
             strategies_names.append("No Sampling")
         elif "flow_packet_sample" in strategy:
             split_text = strategy.split("_")
@@ -88,19 +88,18 @@ def compute_metrics(parsed_results, cores, strategies):
 
             # Suricata capture.kernel_packets (rx_packets) includes packets that were dropped by the OS before reaching Suricata
             # This function accounts for packets that were rx by the OS but not seen by Suricata, and yet, were not dropped by it. When using PF_RING this appeared.
-            percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
-            if "cctrack" not in strategy and "no_sampling" not in strategy:
-                in_os_but_not_in_suricata = int(run_data["packets_after_xdp"]) - int(run_data["packets_rx_by_suricata"])
-                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) - in_os_but_not_in_suricata) / tx_packets * 100
+            in_os_but_not_in_suricata = int(run_data["packets_after_filter"]) - int(run_data["packets_rx_by_suricata"])
+            percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) - in_os_but_not_in_suricata) / tx_packets * 100
+            if "pfring" in strategy:
+                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
+            elif "cctrack" in strategy:
+                percentage_packets_not_rx_by_suricata = (in_os_but_not_in_suricata) / tx_packets * 100
             _packets_not_rx_by_suricata.append(percentage_packets_not_rx_by_suricata)
 
             # Packets filtered by XDP or CCTrack
             percentage_packets_filtered = 0.0
-            if "cctrack" in strategy:
-                dropped_and_decoded = int(run_data["packets_decoded_by_suricata"]) + int(run_data["drops"])
-                percentage_packets_filtered = (int(run_data["packets_rx_by_suricata"]) - dropped_and_decoded) / tx_packets * 100
-            elif "no_sampling" not in strategy:
-                percentage_packets_filtered = (int(run_data["rx_packets"]) - int(run_data["packets_after_xdp"])) / tx_packets * 100
+            if "no_sampling" not in strategy:
+                percentage_packets_filtered = (int(run_data["rx_packets"]) - int(run_data["packets_after_filter"])) / tx_packets * 100
             _packets_filtered.append(percentage_packets_filtered)
 
             # Packets dropped
@@ -109,9 +108,10 @@ def compute_metrics(parsed_results, cores, strategies):
 
             # Packets that suricata processed after filtering and dropping
             percentage_packets_processed = (int(run_data["packets_rx_by_suricata"]) - int(run_data["drops"])) / tx_packets * 100
-            if "cctrack" in strategy:
-                percentage_packets_processed = int(run_data["packets_decoded_by_suricata"]) / tx_packets * 100 # Already includes drops
             _packets_processed.append(percentage_packets_processed)
+
+            if "cctrack" in strategy:
+                print(f"Strategy: {strategy}, Packets Processed: {percentage_packets_processed:.2f}%, Packets Dropped: {percentage_packets_dropped:.2f}%, Packets Not RX by Suricata: {percentage_packets_not_rx_by_suricata:.2f}%, Packets Filtered: {percentage_packets_filtered:.2f}%")
 
             found_signatures_percentage = float(len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100) if baseline_signatures else 0
             _found_signatures.append(found_signatures_percentage)

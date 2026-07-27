@@ -32,6 +32,9 @@ trex_cores="2-7"
 trex_folder="/opt/trex/v3.08/"
 trex_experiments_folder="~/trex_code/"
 
+### CCTRACK settings
+cctrack_folder=~/installed_from_source/cctrack/
+
 ### "Suricata" side settings where suricata runs
 suricata_interface="ens1f0np0"
 
@@ -58,7 +61,7 @@ time_to_send_pcaps=50
 cctrack_one_thread_size=8388608
 
 flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
-stategies=("no_sampling" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
+stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
 
 # Sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
@@ -134,6 +137,16 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Updating proposal config: CPU threshold=$threshold, monitoring interval=$interval"
                     sed -i "s/CPU_USAGE_LIMIT: f32 =.*/CPU_USAGE_LIMIT: f32 =  $threshold;/" $sampling_config_file
                     sed -i "s/MONITORING_INTERVAL: u64 =.*/MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
+                elif [[ $sampling_mode == *"cctrack"* ]]; then
+                    if lsmod | grep -q cctrack_plugin; then
+                        sudo rmmod cctrack_plugin
+                    fi
+                    sleep 5
+                    cd $cctrack_folder/kernel/plugins/
+                    sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 K_P_divisor=1 \
+                             K_P_dividend=3333333 K_D_divisor=1 inertia=8 sample_limit=3850000 buffer_target_fill_level=4 inertia_pkt=1 warn_min_sample_rate=65
+                    cd $source_folder
+                    sleep 5
                 fi
 
                 for i in $(seq 1 $loops); do
@@ -149,8 +162,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
                     elif [[ $sampling_mode == "proposal" ]]; then
                         output_folder_final=$output_folder_temp/"proposal_${threshold}_${interval}"/"loop_$i/"
-                    elif [[ $sampling_mode == *"cctrack"* ]]; then
-                        output_folder_final=$output_folder_temp/"cctrack_${fill_level}"/"loop_$i/"
                     fi
 
                     if [[ "$0" != /* ]]; then
@@ -172,7 +183,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     fi
                     
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    if [[ $sampling_mode == *"cctrack"* ]]; then
+                    if [[ $sampling_mode == *"cctrack"* ]] || [[ $sampling_mode == *"no_sampling_pfring"* ]]; then
                         sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
                     else
                         sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
@@ -208,8 +219,13 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $tcpreplay_pid
                     scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
 
-                    if [[ "$sampling_mode" == *"cctrack"* ]]; then
+                    if [[ "$sampling_mode" == *"cctrack"* ]] || [[ "$sampling_mode" == *"no_sampling_pfring"* ]]; then
                         cp /proc/net/pf_ring/*$suricata_interface* "$output_folder_final"
+                        cp /proc/net/pf_ring/info "$output_folder_final"
+                        cp /proc/net/pf_ring/plugins_info "$output_folder_final"
+                        if [[ -f /proc/cctrack_stats_pid ]]; then
+                            cp /proc/cctrack_stats* "$output_folder_final"
+                        fi
                     fi
 
                     # --- Cleanup ---
@@ -250,7 +266,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     wait $monitor_pid
                     echo "Monitor process $monitor_pid has finished"
                     
-                    sleep 5
+                    sleep 10
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                 done
             done    
