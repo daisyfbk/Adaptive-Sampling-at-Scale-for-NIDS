@@ -24,11 +24,10 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
             6 if "flow_packet_sample_10_" in s else
-            8 if "cctrack_0.25" in s else
-            9 if "cctrack_0.5" in s else
-            10 if "cctrack_0.75" in s else
-            11 if "proposal_75.0_1000" in s 
-            else 12
+            8 if "div_2" in s else
+            9 if "div_4" in s else
+            10 if "proposal_75.0_1000" in s 
+            else 11
 
         )
     )
@@ -48,8 +47,9 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             strategies_names.append(f"QS N=1/{n}")
         elif "cctrack" in strategy:
             split_text = strategy.split("_")
-            fill_level = split_text[-1]
-            strategies_names.append(f"CCTrack Fill={fill_level}")
+            div = split_text[-1]
+            fill_level = split_text[-2]
+            strategies_names.append(f"CCTrack {div} Fill={fill_level}")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append("Our Work")
@@ -93,7 +93,7 @@ def compute_metrics(parsed_results, cores, strategies):
             if "pfring" in strategy:
                 percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
             elif "cctrack" in strategy:
-                percentage_packets_not_rx_by_suricata = (in_os_but_not_in_suricata) / tx_packets * 100
+                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) + in_os_but_not_in_suricata) / tx_packets * 100
             _packets_not_rx_by_suricata.append(percentage_packets_not_rx_by_suricata)
 
             # Packets filtered by XDP or CCTrack
@@ -109,9 +109,6 @@ def compute_metrics(parsed_results, cores, strategies):
             # Packets that suricata processed after filtering and dropping
             percentage_packets_processed = (int(run_data["packets_rx_by_suricata"]) - int(run_data["drops"])) / tx_packets * 100
             _packets_processed.append(percentage_packets_processed)
-
-            if "cctrack" in strategy:
-                print(f"Strategy: {strategy}, Packets Processed: {percentage_packets_processed:.2f}%, Packets Dropped: {percentage_packets_dropped:.2f}%, Packets Not RX by Suricata: {percentage_packets_not_rx_by_suricata:.2f}%, Packets Filtered: {percentage_packets_filtered:.2f}%")
 
             found_signatures_percentage = float(len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100) if baseline_signatures else 0
             _found_signatures.append(found_signatures_percentage)

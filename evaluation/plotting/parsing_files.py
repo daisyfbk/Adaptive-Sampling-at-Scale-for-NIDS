@@ -81,6 +81,22 @@ def parse_xdp_log(path, name="sampling.log"):
           
     return int(packets_rx)
 
+def parse_cctrack_stats_generic(path, name="cctrack_stats_generic"):
+    cctrack_stats_path = os.path.join(path, name)
+    packets_seen = 0
+    packets_sampled = 0
+    if os.path.exists(cctrack_stats_path):
+        with open(cctrack_stats_path, 'r') as f:
+            for line in reversed(f.readlines()):
+                if "Tot Num Pkt" in line:
+                    break
+
+                split_line = line.split()
+                packets_seen += int(split_line[1])
+                packets_sampled += int(split_line[2])
+
+    return packets_seen, packets_sampled
+
 def parse_pf_ring_if_output(path, ifname="ens1f0np0"):
     total_packets = 0
     total_drops = 0
@@ -188,10 +204,9 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                     total_tx_packets += background_tx
 
                 packets_after_filter = parse_rx_log(final_folder_path)
-                if "no_sampling" in strategy:
-                    rx_packets = packets_after_filter # By default, the rx packets is the amount reported by the monitoring script
-                elif "cctrack" in strategy:
-                    rx_packets = total_tx_packets
+                rx_packets = packets_after_filter # Default value, will be updated based on strategy
+                if "cctrack" in strategy:
+                    _, packets_after_filter = parse_cctrack_stats_generic(final_folder_path)
                 else:
                     rx_packets = parse_xdp_log(final_folder_path) 
 

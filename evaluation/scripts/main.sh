@@ -58,7 +58,6 @@ bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
-cctrack_one_thread_size=8388608
 
 flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
 stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
@@ -73,6 +72,8 @@ for packets in "${flow_packet_sample_n[@]}"; do
 done
 
 queue_packet_sample_configs=("20" "2")
+
+fill_level=4
 
 ### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
 # proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
@@ -143,8 +144,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     fi
                     sleep 5
                     cd $cctrack_folder/kernel/plugins/
-                    sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 K_P_divisor=1 \
-                             K_P_dividend=3333333 K_D_divisor=1 inertia=8 sample_limit=3850000 buffer_target_fill_level=4 inertia_pkt=1 warn_min_sample_rate=65
+                    sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
+                            K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=3850000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
+                    
                     cd $source_folder
                     sleep 5
                 fi
