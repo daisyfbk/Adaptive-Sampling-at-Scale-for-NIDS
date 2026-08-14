@@ -203,23 +203,24 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                 if background_tx > 0:
                     total_tx_packets += background_tx
 
-                packets_after_filter = parse_rx_log(final_folder_path)
-                rx_packets = packets_after_filter # Default value, will be updated based on strategy
-                if "cctrack" in strategy:
-                    _, packets_after_filter = parse_cctrack_stats_generic(final_folder_path)
-                else:
-                    rx_packets = parse_xdp_log(final_folder_path) 
-
                 packets, drops, alerts_count = parse_suricata_stats_log(final_folder_path)
                 alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(final_folder_path)
                 cpu_usage_list = parse_cpu_usage_log(final_folder_path)
+
+                #  Pkts RX by Suricata when using PF_RING are actually the sum of packets and drops
+                packets_rx_by_suricata = packets if ("cctrack" not in strategy) and ("pfring" not in strategy) else packets + drops
+
+                rx_packets = parse_rx_log(final_folder_path)
+                if "no_sampling" in strategy:
+                    rx_packets = packets_rx_by_suricata # Since there is no filtering, anythihng that didn't go to suricata as lost by the system
+                if "no_sampling" not in strategy and "cctrack" not in strategy:
+                    rx_packets = parse_xdp_log(final_folder_path) 
 
                 result_loop = {
                     "strategy": strategy,
                     "tx_packets": total_tx_packets,
                     "rx_packets": rx_packets,
-                    "packets_after_filter": packets_after_filter,
-                    "packets_rx_by_suricata": packets if ("cctrack" not in strategy) and ("pfring" not in strategy) else packets + drops,
+                    "packets_rx_by_suricata": packets_rx_by_suricata,
                     "drops": drops,
                     "alerts_count": alerts_count,
                     "alerts": alerts_already_seen,

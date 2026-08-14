@@ -20,22 +20,23 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             0 if "no_sampling" in s else
             1 if "queue_packet_sample_2" in s else
             2 if "queue_packet_sample_20" in s else
-            3 if "flow_packet_sample_1000_" in s else
+            3 if "flow_packet_sample_1000_15" in s else
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
-            6 if "flow_packet_sample_10_" in s else
-            8 if "div_2" in s else
-            9 if "div_4" in s else
-            10 if "proposal_75.0_1000" in s 
-            else 11
+            6 if "flow_packet_sample_10_15" in s else
+            8 if "cctrack" in s else
+            9 if "proposal_75.0_1000" in s 
+            else 10
 
         )
     )
 
     strategies_names = []
     for strategy in strategies:
-        if "no_sampling" in strategy:
+        if strategy == "no_sampling":
             strategies_names.append("No Sampling")
+        elif "pfring" in strategy:
+            strategies_names.append("No Sampling\nPF_RING")
         elif "flow_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-2]
@@ -46,10 +47,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             n = split_text[-1]
             strategies_names.append(f"QS N=1/{n}")
         elif "cctrack" in strategy:
-            split_text = strategy.split("_")
-            div = split_text[-1]
-            fill_level = split_text[-2]
-            strategies_names.append(f"CCTrack {div} Fill={fill_level}")
+            strategies_names.append(f"CCTrack")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append("Our Work")
@@ -68,7 +66,7 @@ def compute_metrics(parsed_results, cores, strategies):
 
     packets_processed, packets_processed_std = [], []
     packets_dropped, packets_dropped_std = [], []
-    packets_not_rx_by_suricata, packets_not_rx_by_suricata_std = [], []
+    packets_dropped_by_system, packets_dropped_by_system_std = [], []
     packets_filtered, packets_filtered_std = [], []
     found_signatures, found_signatures_std = [], []
     found_alerts, found_alerts_std = [], []
@@ -76,7 +74,7 @@ def compute_metrics(parsed_results, cores, strategies):
     for strategy in strategies:
         _packets_processed = []
         _packets_dropped = []
-        _packets_not_rx_by_suricata = []
+        _packets_dropped_by_system = []
         _packets_filtered = []
         _found_signatures = []
         _found_alerts = []
@@ -88,18 +86,11 @@ def compute_metrics(parsed_results, cores, strategies):
 
             # Suricata capture.kernel_packets (rx_packets) includes packets that were dropped by the OS before reaching Suricata
             # This function accounts for packets that were rx by the OS but not seen by Suricata, and yet, were not dropped by it. When using PF_RING this appeared.
-            in_os_but_not_in_suricata = int(run_data["packets_after_filter"]) - int(run_data["packets_rx_by_suricata"])
-            percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) - in_os_but_not_in_suricata) / tx_packets * 100
-            if "pfring" in strategy:
-                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
-            elif "cctrack" in strategy:
-                percentage_packets_not_rx_by_suricata = (tx_packets - int(run_data["rx_packets"]) + in_os_but_not_in_suricata) / tx_packets * 100
-            _packets_not_rx_by_suricata.append(percentage_packets_not_rx_by_suricata)
+            percentage_packets_dropped_by_system = (tx_packets - int(run_data["rx_packets"])) / tx_packets * 100
+            _packets_dropped_by_system.append(percentage_packets_dropped_by_system)
 
             # Packets filtered by XDP or CCTrack
-            percentage_packets_filtered = 0.0
-            if "no_sampling" not in strategy:
-                percentage_packets_filtered = (int(run_data["rx_packets"]) - int(run_data["packets_after_filter"])) / tx_packets * 100
+            percentage_packets_filtered = (int(run_data["rx_packets"]) - int(run_data["packets_rx_by_suricata"])) / tx_packets * 100
             _packets_filtered.append(percentage_packets_filtered)
 
             # Packets dropped
@@ -123,9 +114,9 @@ def compute_metrics(parsed_results, cores, strategies):
         packets_dropped.append(mean_value)
         packets_dropped_std.append(std_value)
 
-        mean_value, std_value = __mean_std(_packets_not_rx_by_suricata)
-        packets_not_rx_by_suricata.append(mean_value)
-        packets_not_rx_by_suricata_std.append(std_value)
+        mean_value, std_value = __mean_std(_packets_dropped_by_system)
+        packets_dropped_by_system.append(mean_value)
+        packets_dropped_by_system_std.append(std_value)
 
         mean_value, std_value = __mean_std(_packets_filtered)
         packets_filtered.append(mean_value)
@@ -144,8 +135,8 @@ def compute_metrics(parsed_results, cores, strategies):
         "packets_processed_std": packets_processed_std,
         "packets_dropped": packets_dropped,
         "packets_dropped_std": packets_dropped_std,
-        "packets_not_rx_by_suricata": packets_not_rx_by_suricata,
-        "packets_not_rx_by_suricata_std": packets_not_rx_by_suricata_std,
+        "packets_dropped_by_system": packets_dropped_by_system,
+        "packets_dropped_by_system_std": packets_dropped_by_system_std,
         "packets_filtered": packets_filtered,
         "packets_filtered_std": packets_filtered_std,
         "found_signatures": found_signatures,
@@ -167,10 +158,10 @@ def __mark_best_strategy(ax, x, metric, mode="alerts"):
 
 def __combined_metric_legend_handles():
     return [
-        Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Not RX by Suricata"),
+        Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Dropped by System"),
         Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered"),
         Patch(facecolor="#FA5C06", alpha=0.8, label="Packets Dropped by Suricata"),
-        Patch(facecolor="#318526", alpha=0.8, label="Packets Processed"),
+        Patch(facecolor="#318526", alpha=0.8, label="Packets Processed by Suricata"),
         Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
         Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
     ]
@@ -212,7 +203,7 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
     ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color=colors[0], alpha=0.8, label='Packets Processed')
     ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
     ax2.bar(x, metrics["packets_filtered"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_std"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
-    ax2.bar(x, metrics["packets_not_rx_by_suricata"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered"])], yerr=metrics["packets_not_rx_by_suricata_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
+    ax2.bar(x, metrics["packets_dropped_by_system"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered"])], yerr=metrics["packets_dropped_by_system_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
     ax2.set_ylabel('Packets (%)', color='black')
     ax2.tick_params(axis='y', labelcolor='black')
     ax2.set_ylim(0, 105)
@@ -250,12 +241,15 @@ def plot_packets_and_alerts(per_model_results, output_folder):
         shared_cores &= (set(per_model_results[model].keys()) - {"baseline"})
 
     for cores in sorted(shared_cores):
+        if "8" in cores:
+            continue
+
         final_output_folder = os.path.join(output_folder, "no_background/" + cores + "_cores")
         os.makedirs(final_output_folder, exist_ok=True)
 
         # Plot 1: no_background only
         no_bg_results = per_model_results["no_background"]
-        strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=9)
+        strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=8)
         x = np.arange(len(strategies))
         metrics = compute_metrics(no_bg_results, cores, strategies)
 
@@ -285,7 +279,7 @@ def plot_packets_and_alerts(per_model_results, output_folder):
             for idx, model in enumerate(shared_models):
                 ax = axes[idx]
                 ax2 = ax.twinx()
-
+                print("Model:", model, "Cores:", cores)
                 metrics_shared = compute_metrics(per_model_results[model], cores, common_strategies)
                 show_x = (idx == len(shared_models) - 1)
                 __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, model_label=model, show_legends=False, show_xticks=show_x)
@@ -310,8 +304,10 @@ def plot_cpu_usage(parsed_results, output_folder, model):
     markers = ["o", "s", "^", "D", "v", "*", "x", "p", "h"]
     
     for cores in sorted(parsed_results.keys()):
-        if cores == "baseline":
+        if (cores == "baseline") or (cores == "8"):
             continue
+
+        print(cores)
 
         subset_df = parsed_results[cores]
         # For each strategy, plot the timeline of avg CPU usage per second
@@ -319,7 +315,7 @@ def plot_cpu_usage(parsed_results, output_folder, model):
         
         # Track marker index per strategy type
         strategy_marker_idx = {}
-        stategies, strategies_names = get_strategies_and_names(parsed_results, cores, amt=9 if model == "no_background" else 10)
+        stategies, strategies_names = get_strategies_and_names(parsed_results, cores, amt=8 if model == "no_background" else 10)
         for idx, strategy in enumerate(stategies):
             runs = subset_df[strategy]
             # Collect all runs' (multiple loops) cpu_usage lists
@@ -411,7 +407,7 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
         raise ValueError("sampling_type must be 'flow_sampling' or 'proposal'")
 
     for cores in sorted(parsed_results.keys()):
-        if cores == "baseline":
+        if (cores == "baseline") or (cores == "8"):
             continue
 
         configurations = []
@@ -481,7 +477,7 @@ def plot_cpu_test(parsed_results, output_folder):
     baseline_alerts = set(parsed_results["baseline"]["unique_alerts"])
 
     for cores in sorted(parsed_results.keys()):
-        if cores == "baseline":
+        if (cores == "baseline") or (cores == "8"):
             continue
 
         per_time_data = {}

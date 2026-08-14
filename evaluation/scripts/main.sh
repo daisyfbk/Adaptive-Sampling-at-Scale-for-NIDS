@@ -138,20 +138,27 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     echo "Updating proposal config: CPU threshold=$threshold, monitoring interval=$interval"
                     sed -i "s/CPU_USAGE_LIMIT: f32 =.*/CPU_USAGE_LIMIT: f32 =  $threshold;/" $sampling_config_file
                     sed -i "s/MONITORING_INTERVAL: u64 =.*/MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
-                elif [[ $sampling_mode == *"cctrack"* ]]; then
-                    if lsmod | grep -q cctrack_plugin; then
-                        sudo rmmod cctrack_plugin
-                    fi
-                    sleep 5
-                    cd $cctrack_folder/kernel/plugins/
-                    sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
-                            K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=3850000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
-                    
-                    cd $source_folder
-                    sleep 5
                 fi
-
                 for i in $(seq 1 $loops); do
+                    # Reload modules for every loop to ensure a clean state
+                    if [[ $sampling_mode == *"cctrack"* ]]; then
+                        if lsmod | grep -q cctrack_plugin; then
+                            sudo rmmod cctrack_plugin
+                        fi
+                        if lsmod | grep -q pf_ring; then
+                            sudo rmmod pf_ring
+                        fi
+                        sleep 5
+                        cd $cctrack_folder/kernel/
+                        sudo insmod pf_ring.ko min_num_slots=596175 enable_tx_capture=0 transparent_mode=2
+                        cd $cctrack_folder/kernel/plugins/
+                        sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
+                                K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=3850000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
+                        
+                        cd $source_folder
+                        sleep 5
+                    fi
+
                     output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
                     if [[ $mode == "no_background" ]]; then
                         output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
@@ -262,6 +269,14 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                             sleep 2
                         done
                         echo "Sampling process $sampling_pid has finished"
+                    fi
+
+                    if lsmod | grep -q cctrack_plugin; then
+                        sudo rmmod cctrack_plugin
+                    fi
+                    
+                    if lsmod | grep -q pf_ring; then
+                        sudo rmmod pf_ring
                     fi
 
                     echo "Waiting for monitor to finish..."
