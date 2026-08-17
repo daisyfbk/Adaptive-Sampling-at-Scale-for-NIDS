@@ -29,11 +29,11 @@ tx_interface="ens16f1np1"
 tcpreplay_cores="1-4"
 trex_cores="2-7"
 
-trex_folder="/opt/trex/v3.08/"
-trex_experiments_folder="~/trex_code/"
+trex_folder="/opt/trex/v3.08/" # Defaul installation path
+trex_experiments_folder="~/trex_code/" # Crerate a trex_code folder in the home directory of the tx_host and copy the pcaps and scripts to it
 
 ### CCTRACK settings
-cctrack_folder=~/installed_from_source/cctrack/
+cctrack_folder=$source_folder"/../../../cctrack/"
 
 ### "Suricata" side settings where suricata runs
 suricata_interface="ens1f0np0"
@@ -102,9 +102,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            if [[ $sampling_mode != *"cctrack"* ]]; then
-                continue
-            fi
+            # if [[ $sampling_mode != *"proposal"* ]]; then
+            #     continue
+            # fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")
@@ -149,9 +149,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                             sudo rmmod pf_ring
                         fi
                         sleep 5
-                        cd $cctrack_folder/kernel/
+                        cd $cctrack_folder/code/PF_RING-9.3.0/kernel/
                         sudo insmod pf_ring.ko min_num_slots=596175 enable_tx_capture=0 transparent_mode=2
-                        cd $cctrack_folder/kernel/plugins/
+                        cd $cctrack_folder/code/PF_RING-9.3.0/kernel/plugins/
                         sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
                                 K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=3850000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
                         

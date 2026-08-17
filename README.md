@@ -8,6 +8,7 @@ This work contains the source code for the proposal and the experiments for the 
 - **baseline_strategies**: Default sampling approaches: flow-packet sampling and queue-packet sampling.
 - **evaluation**: Folder containing the configuration files, rules, and scripts to evaluate the different NIDS deployment/sampling strategies.
 - **proposal**: Code for the new dynamic per-flow sampling proposal.
+- **rulesets**: The rulesets usde for the experiments in both `analyzing_alerts` and `evaluation`.
 
 ## Proposed Solution
 
@@ -28,16 +29,21 @@ sudo ./target/release/proposal -i <SURICATA_INTERFACE> -s <SURICATA_OUTPUT_FOLDE
 - Rust
 - eBPF and XDP with an interface that supports XDP_DRV mode.
 
+
+## Analzying Alerts 
+
+This folder contains the experiments and results of the analysis of different PCAPs with the [Emerging Threats ruleset](https://rules.emergingthreats.net/open/suricata-7.0.3/).
+
 ## Experiments
 
-The following sections described the setup of the experiments performed in the paper.
+The following sections described the setup of the experiments performed in the paper. The results and generated graphs are in [this drive folder](https://drive.google.com/drive/folders/16GSNiGF1-GUbwDU9qvuuyoewisaGlaQX?usp=sharing)
 
 ### Dependencies and Quick Start
 
 The experiments involved two machines: one with Suricata receiving network traffic and another that sends it. Both machines had **Ubuntu 24.04**.
 
 For the Suricata machine, the following dependencies are required:
-- [Suricata](https://suricata.io/download/) v8.0.x (other versions can probably be used without any differences)
+- [Suricata](https://suricata.io/download/) v9.0.0-dev (other versions can probably be used without any differences). Download the source code through git to replicate the results for `cctrack`.
 - eBPF and XDP with a NIC that supports XDP_DRV mode.
 
 For the traffic generation machine:
@@ -74,11 +80,13 @@ sudo apt-get install linux-modules-extra-$(uname -r) # Install it
 
 #### Running
 
-The `main.sh` connects both machines and starts the experiments. If your setup is similar to the one used for the experiments, read the `main.sh` file carefully. You need to change the values of certain parameters (username, ip, interfaces, etc), while for others you need to follow the described name (or change them in both the script and the infrastructure).
+The `main.sh` connects both machines and starts the experiments. If your setup is similar to the one used for the experiments, read the `main.sh` file carefully. You need to change the values of certain parameters (username, ip, interfaces, etc), while for others you need to follow the described name (or change them in both the script and the infrastructure). 
+
+This script also runs the `cctrack` strategy by default. This requires [our updated `cctrack` version](https://github.com/HenriqueBBrum/cctrack) and should be put in the same level as this repo. Section [Configuring CCTRACK and Suricata](#configuring-cctrack-and-suricata) provides further information on the necessary steps to sucessfully run it.
 
 ### Flow Models
 
-The repo contains the flow model distributions in the folder `evaluation/etc/modelled_flows`. 
+This repo contains the used flow model distributions in the folder `evaluation/etc/modelled_flows`. These are automatically used with our evaluation scripts by TRex.
 
 If you want to create your own models or a new amount of unique flows, do the following:
 
@@ -107,4 +115,16 @@ Matplotlib was used for plotting. The pip dependencies are in the `requirements.
 - `motivation_plots.py` was used for the motivation in the initial sections of the paper. 
 - `generate_cdf_of_flows.py` was used to generate the CDF plots of the flow models.
 - `pkts_and_alerts.py` was used to generate the main graphs and the CPU empircal test. 
+
+
+### Configuring CCTRACK and Suricata
+
+To start with, follow the installation steps shown in the [updated cctrack repo](https://github.com/HenriqueBBrum/cctrack). Put the cctrack folder at the same level as this repo: 
+
+```
+├── cctrack
+├── dyflow
+```
+
+Compile the cctrack and install it. Inserting the module is done by the `main.sh` script. The final step is to replace the `source-pfring.c` file in your Suricata folder. Go to it, `cd plugins/pfring/`, `rm source-pfring.c`, and `cp /dyflow/evaluation/etc/cctrack_and_suricata/source-pfring.c plugins/pfring/`.
 
