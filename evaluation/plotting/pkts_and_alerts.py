@@ -41,7 +41,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"P-FS N={n},R={t}s")
+            strategies_names.append(f"SPFS N={n},R={t}s")
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]

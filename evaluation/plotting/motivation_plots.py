@@ -11,7 +11,7 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
     strategies = ["flow_packet_sample_1000_60", "flow_packet_sample_1000_15", 
                     "flow_packet_sample_50_60", "flow_packet_sample_50_15", 
                         "flow_packet_sample_10_60", "flow_packet_sample_10_15"]
-    strategies_names = ["P-FS N=1000, R=60s", "P-FS N=1000, R=15s", "P-FS N=50, R=60s", "P-FS N=50, R=15s", "P-FS N=10, R=60s", "P-FS N=10, R=15s"]
+    strategies_names = ["SPFS N=1000, R=60s", "SPFS N=1000, R=15s", "SPFS N=50, R=60s", "SPFS N=50, R=15s", "SPFS N=10, R=60s", "SPFS N=10, R=15s"]
 
     model_names = [name for name in sorted(parsed_results.keys(), key=str.lower) if name.lower() in {"agh", "bras"}]
     shared_cores = set(parsed_results[model_names[0]].keys()) - {"baseline"}

@@ -110,11 +110,11 @@ python3 <FLOW_MODELS_CODE>/flow_models/generate.py -x length -s <SIZE> --seed 0 
 
 ### Plotting and Analysis
 
-Matplotlib was used for plotting. The pip dependencies are in the `requirements.txt` file. Create your environment, install the packages, and follow the instructions for each plot.
+Matplotlib was used for plotting and the files are located at `evaluation/plotting/` folder. The pip dependencies are in the `requirements.txt` file. Create your environment, install the packages, and follow the instructions for each plot.
 
-- `motivation_plots.py` was used for the motivation in the initial sections of the paper. 
-- `generate_cdf_of_flows.py` was used to generate the CDF plots of the flow models.
-- `pkts_and_alerts.py` was used to generate the main graphs and the CPU empircal test. 
+- `motivation_plots.py` was used for the motivation in the initial sections of the paper and should be used with the results from `analzying_alerts`. 
+- `generate_cdf_of_flows.py` was used to generate the CDF plots of the flow models and is used with the `.txt` files in the `evaluation/etc/modelled_flows/` subfolders.
+- `pkts_and_alerts.py` was used to generate the main graphs and the CPU empircal test, and should be used with the output folder selected for the `main.sh` script. 
 
 
 ### Configuring CCTRACK and Suricata
