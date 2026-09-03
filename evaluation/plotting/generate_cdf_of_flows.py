@@ -22,7 +22,7 @@ def read_flows(filename):
     return packets, bytes
 
 def plot_cdf(packets, output_file):
-    fig, ax1 = plt.subplots(1, 1, figsize=(6, 5))
+    fig, ax1 = plt.subplots(1, 1, figsize=(10, 4))
 
     # Flow-count CDF: each flow contributes equally.
     sorted_packets = np.sort(packets)
@@ -44,6 +44,7 @@ def plot_cdf(packets, output_file):
     plt.tight_layout()
     plt.savefig(output_file, dpi=400)
     print(f"Plot saved to {output_file}")
+    plt.savefig(output_file.replace(".png", ".eps"))
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Plot CDF of flow packets')

@@ -13,7 +13,7 @@ from parsing_files import parse_folders
 colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#9467bd"]
 
 
-def get_strategies_and_names(parsed_results, cores, amt=10):
+def get_strategies_and_names(parsed_results, cores, amt=9):
     strategies = sorted(
         parsed_results[cores].keys(),
         key=lambda s: (
@@ -23,10 +23,9 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
             3 if "flow_packet_sample_1000_15" in s else
             4 if "flow_packet_sample_50_60" in s else
             5 if "flow_packet_sample_25_60" in s else
-            6 if "flow_packet_sample_10_15" in s else
-            8 if "cctrack" in s else
-            9 if "proposal_75.0_1000" in s 
-            else 10
+            6 if "cctrack" in s else
+            7 if "proposal_75.0_1000" in s 
+            else 8
 
         )
     )
@@ -45,7 +44,7 @@ def get_strategies_and_names(parsed_results, cores, amt=10):
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
-            strategies_names.append(f"QS N=1/{n}")
+            strategies_names.append(f"PS N={n}")
         elif "cctrack" in strategy:
             strategies_names.append(f"CCTrack")
         elif "proposal" in strategy:
@@ -159,21 +158,21 @@ def __mark_best_strategy(ax, x, metric, mode="alerts"):
 def __combined_metric_legend_handles():
     return [
         Patch(facecolor="#c8ac0d", alpha=0.8, label="Packets Dropped by System"),
-        Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered"),
+        Patch(facecolor="#4169E1", alpha=0.8, label="Packets Filtered Out"),
         Patch(facecolor="#FA5C06", alpha=0.8, label="Packets Dropped by Suricata"),
         Patch(facecolor="#318526", alpha=0.8, label="Packets Processed by Suricata"),
-        Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
-        Line2D([0], [0], color="darkgreen", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
+        Line2D([0], [0], color="black", linewidth=2, linestyle="-", label="Correct Signatures (%)"),
+        Line2D([0], [0], color="black", linewidth=2, linestyle="--", label="Correct Alerts (%)"),
     ]
 
 
 def __add_model_legend(ax, model_label):
     ax.text(
-        -0.09,
         0.5,
+        1.03,
         model_label.upper(),
         transform=ax.transAxes,
-        rotation=90,
+        #rotation=90,
         ha="center",
         va="center",
         fontsize=11,
@@ -187,12 +186,12 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
     ax.patch.set_alpha(0.0)
 
     # Left axis: correctly identified metrics.
-    ax.set_ylabel('Correctly Identified (%)', color="darkgreen")
-    ax.tick_params(axis='y', labelcolor="darkgreen")
+    ax.set_ylabel('Correctly Identified (%)', color="black")
+    ax.tick_params(axis='y', labelcolor="black")
     ax.set_ylim(0, 105)
 
-    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color="darkgreen", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
-    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color="darkgreen", marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
+    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color="black", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
+    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color="black", marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
 
     if metrics["found_signatures"]:
         __mark_best_strategy(ax, x, metrics["found_signatures"], mode="signatures")
@@ -249,11 +248,11 @@ def plot_packets_and_alerts(per_model_results, output_folder):
 
         # Plot 1: no_background only
         no_bg_results = per_model_results["no_background"]
-        strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=8)
+        strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=7)
         x = np.arange(len(strategies))
         metrics = compute_metrics(no_bg_results, cores, strategies)
 
-        fig_single, ax_single = plt.subplots(figsize=(12, 5))
+        fig_single, ax_single = plt.subplots(figsize=(10, 6))
         ax2_single = ax_single.twinx()
         __plot_packets_and_alerts(ax_single, ax2_single, x, metrics, strategies_names, model_label=None, show_legends=True, show_xticks=True)
         output_path_single = os.path.join(final_output_folder, f"no_background_{cores}_cores.png")
@@ -264,7 +263,7 @@ def plot_packets_and_alerts(per_model_results, output_folder):
         final_output_folder = output_folder
         # Plot 2: AGH, BRAS, CICIDS2017_Monday stacked
         if len(shared_models) == 3:
-            fig_shared, axes = plt.subplots(3, 1, figsize=(13, 11), sharex=True)
+            fig_shared, axes = plt.subplots(3, 1, figsize=(13, 15), sharex=True)
 
             ref_strategies, ref_strategy_names = get_strategies_and_names(per_model_results[shared_models[0]], cores)
             common_strategies = [
@@ -285,7 +284,7 @@ def plot_packets_and_alerts(per_model_results, output_folder):
                 __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, model_label=model, show_legends=False, show_xticks=show_x)
 
             fig_shared.legend(handles=__combined_metric_legend_handles(), loc="upper center", bbox_to_anchor=(0.5, 0.98), ncol=3, fontsize=10)
-            fig_shared.subplots_adjust(top=0.92, hspace=0.50)
+            fig_shared.subplots_adjust(top=0.92, hspace=1.50)
             output_path_shared = os.path.join(final_output_folder, f"models_compared_{cores}_cores.png")
             fig_shared.tight_layout(rect=[0.015, 0, 1, 0.93])
             plt.savefig(output_path_shared, dpi=400)
@@ -509,7 +508,7 @@ def plot_cpu_test(parsed_results, output_folder):
             per_time_data[time]["drops"].append(np.mean(avg_drops))
 
             
-        _, ax = plt.subplots(figsize=(8, 6))
+        _, ax = plt.subplots(figsize=(10, 6))
         x = per_time_data[time]["cpus"]
         linestyle_colors = {"alerts": {"color": colors[0], "linestyle": "-"}, 
                                 "signatures": {"color": colors[1], "linestyle": "--"},
@@ -537,6 +536,7 @@ def plot_cpu_test(parsed_results, output_folder):
         os.makedirs(final_output_folder, exist_ok=True)
         output_path = os.path.join(final_output_folder, f"proposal_configurations_{cores}_cores.png")
         plt.savefig(output_path, dpi=400)
+        plt.savefig(output_path.replace(".png", ".eps"), dpi=400)
         plt.close()
 
 
@@ -585,7 +585,8 @@ def main():
 
 
     plt.rcParams.update(plt.rcParamsDefault)
-    plot_packets_and_alerts(per_model_results, args.output_folder)
+    if not args.plot_cpu:
+        plot_packets_and_alerts(per_model_results, args.output_folder)
 
 if __name__ == '__main__':
     main()

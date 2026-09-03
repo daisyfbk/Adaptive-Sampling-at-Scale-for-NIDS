@@ -178,7 +178,7 @@ def parse_files(folder_path, rules_severity_mapping):
 # Plots the CDF of alert positions in flows for all datasets in a single graph, with a note about the 90th percentile for each dataset.
 def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
     if len(alerts_in_flow_distribution) > 0:
-        fig, ax = plt.subplots(figsize=(8, 6))
+        fig, ax = plt.subplots(figsize=(10, 6))
         
         all_data = []
         for pcap_dict in alerts_in_flow_distribution.values():
@@ -221,11 +221,13 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
                 bbox=dict(facecolor='white', alpha=0.5, edgecolor='black', linestyle='--'),
             )
         
-        output_file = Path(output_folder) / "alerts_complete_cdf.png"
+        output_file_png = Path(output_folder) / "alerts_complete_cdf.png"
+        output_file_eps = Path(output_folder) / "alerts_complete_cdf.eps"
         plt.tight_layout()
-        plt.savefig(output_file, dpi=400)
+        plt.savefig(output_file_png, dpi=400)
+        plt.savefig(output_file_eps, dpi=400)
         plt.close()
-        print(f"Saved unified graph to {output_file}")
+        print(f"Saved unified graph to {output_file_png}")
 
 # Relative position of the alert in the flow (alert position in flow / total flow size) for all datasets in a single graph
 def plot_hexbin_alerts_position(alerts_position, output_folder):
@@ -252,11 +254,13 @@ def plot_hexbin_alerts_position(alerts_position, output_folder):
     cbar = fig.colorbar(hb, ax=ax)
     cbar.set_label("Alert Count")
 
-    output_file = Path(output_folder) / "alert_position_hexbin.png"
+    output_file_png = Path(output_folder) / "alert_position_hexbin.png"
+    output_file_eps = Path(output_folder) / "alert_position_hexbin.eps"
     plt.tight_layout()
-    plt.savefig(output_file, dpi=400)
+    plt.savefig(output_file_png, dpi=400)
+    plt.savefig(output_file_eps, dpi=400)
     plt.close()
-    print(f"Saved relative alert position hexbin plot to {output_file}")
+    print(f"Saved relative alert position hexbin plot to {output_file_png}")
    
 # Based on the flow lengths collected from the eve.json files, plot one CDF per dataset for complete flow lengths in packets.
 def plot_flow_length_cdf_per_dataset(flow_length_distribution, output_folder, type="flow"):
@@ -313,11 +317,13 @@ def plot_flow_length_cdf_per_dataset(flow_length_distribution, output_folder, ty
     ax.set_xlabel("Packets")
     ax.grid(True, alpha=0.4)
 
-    output_file = Path(output_folder) / f"complete_{type}_length_cdf.png"
+    output_file_png = Path(output_folder) / f"complete_{type}_length_cdf.png"
+    output_file_eps = Path(output_folder) / f"complete_{type}_length_cdf.eps"
     plt.tight_layout()
-    plt.savefig(output_file, dpi=400)
+    plt.savefig(output_file_png, dpi=400)
+    plt.savefig(output_file_eps, dpi=400)
     plt.close()
-    print(f"Saved combined {type}-length CDF to {output_file}")
+    print(f"Saved combined {type}-length CDF to {output_file_png}")
 
 
 
