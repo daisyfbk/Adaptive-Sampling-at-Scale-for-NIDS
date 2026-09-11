@@ -40,11 +40,11 @@ def get_strategies_and_names(parsed_results, cores, amt=9):
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
-            strategies_names.append(f"SPFS N={n},R={t}s")
+            strategies_names.append(f"SPFS $N={n}$,\n$R={t}s$")
         elif "queue_packet_sample" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
-            strategies_names.append(f"PS N={n}")
+            strategies_names.append(f"PS $N={n}$")
         elif "cctrack" in strategy:
             strategies_names.append(f"CCTrack")
         elif "proposal" in strategy:
@@ -53,7 +53,7 @@ def get_strategies_and_names(parsed_results, cores, amt=9):
         
     return strategies[:amt], strategies_names[:amt]
 
-def __mean_std(values):
+def __mean_sd(values):
     if not values:
         return 0.0, 0.0
 
@@ -63,12 +63,12 @@ def compute_metrics(parsed_results, cores, strategies):
     baseline_signatures = parsed_results["baseline"]["unique_signatures"]
     baseline_alerts = parsed_results["baseline"]["unique_alerts"]
 
-    packets_processed, packets_processed_std = [], []
-    packets_dropped, packets_dropped_std = [], []
-    packets_dropped_by_system, packets_dropped_by_system_std = [], []
-    packets_filtered, packets_filtered_std = [], []
-    found_signatures, found_signatures_std = [], []
-    found_alerts, found_alerts_std = [], []
+    packets_processed, packets_processed_sd = [], []
+    packets_dropped, packets_dropped_sd = [], []
+    packets_dropped_by_system, packets_dropped_by_system_sd = [], []
+    packets_filtered, packets_filtered_sd = [], []
+    found_signatures, found_signatures_sd = [], []
+    found_alerts, found_alerts_sd = [], []
 
     for strategy in strategies:
         _packets_processed = []
@@ -105,43 +105,48 @@ def compute_metrics(parsed_results, cores, strategies):
             found_alerts_percentage = float(len(run_data["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100) if baseline_alerts else 0
             _found_alerts.append(found_alerts_percentage)
 
-        mean_value, std_value = __mean_std(_packets_processed)
+        mean_value, sd_value = __mean_sd(_packets_processed)
         packets_processed.append(mean_value)
-        packets_processed_std.append(std_value)
+        packets_processed_sd.append(sd_value)
 
-        mean_value, std_value = __mean_std(_packets_dropped)
+        mean_value, sd_value = __mean_sd(_packets_dropped)
         packets_dropped.append(mean_value)
-        packets_dropped_std.append(std_value)
+        packets_dropped_sd.append(sd_value)
 
-        mean_value, std_value = __mean_std(_packets_dropped_by_system)
+        mean_value, sd_value = __mean_sd(_packets_dropped_by_system)
         packets_dropped_by_system.append(mean_value)
-        packets_dropped_by_system_std.append(std_value)
+        packets_dropped_by_system_sd.append(sd_value)
 
-        mean_value, std_value = __mean_std(_packets_filtered)
+        mean_value, sd_value = __mean_sd(_packets_filtered)
         packets_filtered.append(mean_value)
-        packets_filtered_std.append(std_value)
+        packets_filtered_sd.append(sd_value)
 
-        mean_value, std_value = __mean_std(_found_signatures)
+        mean_value, sd_value = __mean_sd(_found_signatures)
         found_signatures.append(mean_value)
-        found_signatures_std.append(std_value)
+        found_signatures_sd.append(sd_value)
 
-        mean_value, std_value = __mean_std(_found_alerts)
+        mean_value, sd_value = __mean_sd(_found_alerts)
         found_alerts.append(mean_value)
-        found_alerts_std.append(std_value)
+        found_alerts_sd.append(sd_value)
+
+        print("Strategy:", strategy)
+        print("Found signatures percentage:", found_signatures_percentage)
+        print("Found alerts percentage:", found_alerts_percentage)
+        print("*"*40)
 
     return {
         "packets_processed": packets_processed,
-        "packets_processed_std": packets_processed_std,
+        "packets_processed_sd": packets_processed_sd,
         "packets_dropped": packets_dropped,
-        "packets_dropped_std": packets_dropped_std,
+        "packets_dropped_sd": packets_dropped_sd,
         "packets_dropped_by_system": packets_dropped_by_system,
-        "packets_dropped_by_system_std": packets_dropped_by_system_std,
+        "packets_dropped_by_system_sd": packets_dropped_by_system_sd,
         "packets_filtered": packets_filtered,
-        "packets_filtered_std": packets_filtered_std,
+        "packets_filtered_sd": packets_filtered_sd,
         "found_signatures": found_signatures,
-        "found_signatures_std": found_signatures_std,
+        "found_signatures_sd": found_signatures_sd,
         "found_alerts": found_alerts,
-        "found_alerts_std": found_alerts_std,
+        "found_alerts_sd": found_alerts_sd,
         "max_baseline_signatures": len(baseline_signatures),
     }
 
@@ -175,7 +180,7 @@ def __add_model_legend(ax, model_label):
         #rotation=90,
         ha="center",
         va="center",
-        fontsize=11,
+        fontsize=12,
         fontweight="bold",
     )
 
@@ -190,8 +195,8 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
     ax.tick_params(axis='y', labelcolor="black")
     ax.set_ylim(0, 105)
 
-    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_std"], color="black", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
-    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_std"], color="black", marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
+    ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_sd"], color="black", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
+    ax.errorbar(x, metrics["found_alerts"], yerr=metrics["found_alerts_sd"], color="black", marker='s', linestyle='--', linewidth=2, markersize=3, label='Correct Alerts (%)')
 
     if metrics["found_signatures"]:
         __mark_best_strategy(ax, x, metrics["found_signatures"], mode="signatures")
@@ -199,17 +204,17 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
         __mark_best_strategy(ax, x, metrics["found_alerts"])
     
     # Right axis: packet breakdown.
-    ax2.bar(x, metrics["packets_processed"], yerr=metrics["packets_processed_std"], capsize=3, color=colors[0], alpha=0.8, label='Packets Processed')
-    ax2.bar(x, metrics["packets_dropped"], bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_std"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
-    ax2.bar(x, metrics["packets_filtered"], bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_std"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
-    ax2.bar(x, metrics["packets_dropped_by_system"], bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered"])], yerr=metrics["packets_dropped_by_system_std"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
+    ax2.bar(x, metrics["packets_processed"],  yerr=metrics["packets_processed_sd"], capsize=3, color=colors[0], alpha=0.8, label='Packets Processed')
+    ax2.bar(x, metrics["packets_dropped"],  bottom=metrics["packets_processed"], yerr=metrics["packets_dropped_sd"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
+    ax2.bar(x, metrics["packets_filtered"],  bottom=[i+j for i,j in zip(metrics["packets_processed"], metrics["packets_dropped"])], yerr=metrics["packets_filtered_sd"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
+    ax2.bar(x, metrics["packets_dropped_by_system"],  bottom=[i+j+k for i,j,k in zip(metrics["packets_processed"], metrics["packets_dropped"], metrics["packets_filtered"])], yerr=metrics["packets_dropped_by_system_sd"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
     ax2.set_ylabel('Packets (%)', color='black')
     ax2.tick_params(axis='y', labelcolor='black')
     ax2.set_ylim(0, 105)
 
     ax.set_xticks(x)
     if show_xticks:
-        ax.set_xticklabels(strategies_names, rotation=20, ha='center')
+        ax.set_xticklabels(strategies_names, rotation=25, ha='center', fontsize=12)
     else:
         ax.set_xticklabels([])
 
@@ -220,7 +225,7 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, model_label
         __add_model_legend(ax, model_label)
 
     if show_legends:
-        ax.legend(handles=__combined_metric_legend_handles(), bbox_to_anchor=(0, 1.02, 1, 0.2), loc="lower center", ncol=3, fontsize=10)
+        ax.legend(handles=__combined_metric_legend_handles(), bbox_to_anchor=(0, 1.02, 1, 0.2), loc="lower center", ncol=3, fontsize=10.5)
     
 def plot_packets_and_alerts(per_model_results, output_folder):
     requested_shared_models = ["agh", "bras", "cicids2017_monday"]
@@ -250,6 +255,7 @@ def plot_packets_and_alerts(per_model_results, output_folder):
         no_bg_results = per_model_results["no_background"]
         strategies, strategies_names = get_strategies_and_names(no_bg_results, cores, amt=7)
         x = np.arange(len(strategies))
+        print("Strategies for no_background model with", cores)
         metrics = compute_metrics(no_bg_results, cores, strategies)
 
         fig_single, ax_single = plt.subplots(figsize=(10, 6))
@@ -283,7 +289,7 @@ def plot_packets_and_alerts(per_model_results, output_folder):
                 show_x = (idx == len(shared_models) - 1)
                 __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, model_label=model, show_legends=False, show_xticks=show_x)
 
-            fig_shared.legend(handles=__combined_metric_legend_handles(), loc="upper center", bbox_to_anchor=(0.5, 0.98), ncol=3, fontsize=10)
+            fig_shared.legend(handles=__combined_metric_legend_handles(), loc="upper center", bbox_to_anchor=(0.5, 0.98), ncol=3, fontsize=14)
             fig_shared.subplots_adjust(top=0.92, hspace=1.50)
             output_path_shared = os.path.join(final_output_folder, f"models_compared_{cores}_cores.png")
             fig_shared.tight_layout(rect=[0.015, 0, 1, 0.93])
@@ -356,7 +362,6 @@ def plot_cpu_usage(parsed_results, output_folder, model):
         ax.set_xlabel('Time (s)')
         ax.set_ylabel('Avg. CPU Usage (%)')
         ax.set_title(f'CPU Usage Timeline - Cores: {cores}')
-        ax.legend(fontsize=12)
         plt.tight_layout()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
         os.makedirs(final_output_folder, exist_ok=True)
@@ -446,7 +451,7 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
             ax.set_yticklabels([f"{n:g}" for n in n_values])
             ax.set_xlabel(f"R ({'s' if 'flow_sampling' in sampling_type else 'ms'})")
             ax.set_ylabel("N")
-            ax.set_title(title, fontsize=12)
+            ax.set_title(title)
 
             ax.set_xticks(np.arange(-0.5, len(t_values), 1), minor=True)
             ax.set_yticks(np.arange(-0.5, len(n_values), 1), minor=True)
@@ -460,10 +465,7 @@ def plot_heatmap_sampling(parsed_results, output_folder, sampling_type):
                         label = f"{val:.1f}%" if is_percentage else f"{int(val):,}"
                         ax.text(j, i, label, ha="center", va="center", color="black")
 
-            plot_title = "Flow Sampling" if sampling_type == "flow_sampling" else "Proposal"
-            # plt.suptitle(f"{plot_title} Detection Performance - Cores: {cores}", fontsize=14)
             plt.tight_layout()
-
             final_output_folder = os.path.join(output_folder, cores+"_cores")
             os.makedirs(final_output_folder, exist_ok=True)
             output_path = os.path.join(final_output_folder, f"heatmap_{sampling_type}_{filename_prefix}_{cores}_cores.png")
@@ -490,23 +492,22 @@ def plot_cpu_test(parsed_results, output_folder):
             if time not in per_time_data:
                 per_time_data[time] = {"cpus": [], "alerts": [], "signatures": [], "drops": []}
             
-            avg_correct_alerts = []
-            avg_correct_signatures = []
-            avg_drops = []
+            correct_alerts = []
+            correct_signatures = []
+            drops = []
             for run in parsed_results[cores][strategy]:
-                correct_alerts = float(len(run["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100) if baseline_alerts else 0
-                correct_signatures = float(len(run["unique_signatures"] & baseline_signatures)  / len(baseline_signatures) * 100) if baseline_signatures else 0
-                drops = int(run["drops"]) / int(run["tx_packets"]) * 100
+                _alerts = float(len(run["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100) if baseline_alerts else 0
+                _signatures = float(len(run["unique_signatures"] & baseline_signatures)  / len(baseline_signatures) * 100) if baseline_signatures else 0
+                _drops = int(run["drops"]) / int(run["tx_packets"]) * 100
 
-                avg_correct_alerts.append(correct_alerts)
-                avg_correct_signatures.append(correct_signatures)
-                avg_drops.append(drops)
+                correct_alerts.append(_alerts)
+                correct_signatures.append(_signatures)
+                drops.append(_drops)
 
             per_time_data[time]["cpus"].append(float(cpu))
-            per_time_data[time]["alerts"].append(np.mean(avg_correct_alerts))
-            per_time_data[time]["signatures"].append(np.mean(avg_correct_signatures))
-            per_time_data[time]["drops"].append(np.mean(avg_drops))
-
+            per_time_data[time]["alerts"].append(np.mean(correct_alerts))
+            per_time_data[time]["signatures"].append(np.mean(correct_signatures))
+            per_time_data[time]["drops"].append(np.mean(drops))
             
         _, ax = plt.subplots(figsize=(10, 6))
         x = per_time_data[time]["cpus"]
@@ -528,7 +529,7 @@ def plot_cpu_test(parsed_results, output_folder):
 
         ax.set_ylim(-5, 105)
         ax.set_ylabel("Percentage (%)")
-        ax.set_xlabel('$CPU_{limit}$')
+        ax.set_xlabel('$CPU_{I}$')
         ax.legend(handles=handles, ncol=2, bbox_to_anchor=(1, 0.35), loc="center right")
         ax.grid(True, alpha=0.4)
         plt.tight_layout()
@@ -584,7 +585,7 @@ def main():
             plot_heatmap_sampling(parsed_results, output_model_folder, "proposal")
 
 
-    plt.rcParams.update(plt.rcParamsDefault)
+    # plt.rcParams.update(plt.rcParamsDefault)
     if not args.plot_cpu:
         plot_packets_and_alerts(per_model_results, args.output_folder)
 

@@ -59,10 +59,12 @@ time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
 
-flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" "4000000_BRAS.txt 10")
+flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" ) #  "4000000_BRAS.txt 10"  
 stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
 
-# Sampling configurations (packets window_size)
+
+
+# Static flow sampling configurations (packets window_size)
 flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
 flow_packet_sample_t=("60" "15") # "5" "1"
 for packets in "${flow_packet_sample_n[@]}"; do
@@ -71,16 +73,19 @@ for packets in "${flow_packet_sample_n[@]}"; do
     done
 done
 
+# Packet sampling configurations
 queue_packet_sample_configs=("20" "2")
 
+## CCTrack settings
 fill_level=4
 
-### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
-# proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-# proposal_monitoring_iterval_ms=("250" "500" "1000")
-
+# Proposal settings
 proposal_cpu_thresholds=("75.0")
 proposal_monitoring_iterval_ms=("1000")
+
+### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
+proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+proposal_monitoring_iterval_ms=("250" "500" "1000")
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -102,9 +107,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            # if [[ $sampling_mode != *"proposal"* ]]; then
-            #     continue
-            # fi
+            if [[ $sampling_mode != *"proposal"* ]]; then
+                continue
+            fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")

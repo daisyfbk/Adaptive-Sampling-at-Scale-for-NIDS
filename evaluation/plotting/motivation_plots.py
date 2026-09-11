@@ -9,9 +9,9 @@ colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#a537c8"]
 
 def plot_flow_sampling_limitations(parsed_results, output_folder):
     strategies = ["flow_packet_sample_1000_60", "flow_packet_sample_1000_15", 
-                    "flow_packet_sample_50_60", "flow_packet_sample_50_15", 
+                    "flow_packet_sample_100_60", "flow_packet_sample_100_15", 
                         "flow_packet_sample_10_60", "flow_packet_sample_10_15"]
-    strategies_names = ["SPFS N=1000, R=60s", "SPFS N=1000, R=15s", "SPFS N=50, R=60s", "SPFS N=50, R=15s", "SPFS N=10, R=60s", "SPFS N=10, R=15s"]
+    strategies_names = ["SPFS N=1000, R=60s", "SPFS N=1000, R=15s", "SPFS N=100, R=60s", "SPFS N=100, R=15s", "SPFS N=10, R=60s", "SPFS N=10, R=15s"]
 
     model_names = [name for name in sorted(parsed_results.keys(), key=str.lower) if name.lower() in {"agh", "bras"}]
     shared_cores = set(parsed_results[model_names[0]].keys()) - {"baseline"}
@@ -28,30 +28,35 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
             baseline_alerts = set(model_results["baseline"]["unique_alerts"])
 
             found_signatures_pct, found_alerts_pct = [], []
-            found_signatures_std, found_alerts_std = [], []
+            found_signatures_sd, found_alerts_sd = [], []
 
             for strategy in strategies:
                 signature_values, alert_values = [], []
+                alerts_total = []
                 for run_data in model_results.get(cores, {}).get(strategy, []):
                     alert_pct = len(run_data["unique_alerts"] & baseline_alerts) / len(baseline_alerts) * 100 if baseline_alerts else 0
                     sig_pct = len(run_data["unique_signatures"] & baseline_signatures) / len(baseline_signatures) * 100 if baseline_signatures else 0
                     alert_values.append(alert_pct)
                     signature_values.append(sig_pct)
+                    alerts_total.append(len(run_data["unique_alerts"] & baseline_alerts))
 
                 found_signatures_pct.append(np.mean(signature_values) if signature_values else np.nan)
-                found_signatures_std.append(np.std(signature_values) if signature_values else 0.0)
+                found_signatures_sd.append(np.std(signature_values) if signature_values else 0.0)
                 found_alerts_pct.append(np.mean(alert_values) if alert_values else np.nan)
-                found_alerts_std.append(np.std(alert_values) if alert_values else 0.0)
+                found_alerts_sd.append(np.std(alert_values) if alert_values else 0.0)
+
+                if "16" in cores:
+                    print("Model", model_name, "Strategy:", strategy, "Alerts mean:", np.mean(alert_values), "sd: ", np.std(alert_values), "Total alerts:", np.mean(alerts_total), len(alerts_total))
 
             model_label = model_name.upper()
             model_color = colors[i]
             model_marker = "o" if model_name.lower() == "agh" else "v"
 
             ax.plot(x, found_signatures_pct, marker=model_marker, linestyle="-", linewidth=2.2, color=model_color, label=f"{model_label} Signatures")
-            ax.fill_between(x, np.array(found_signatures_pct) - np.array(found_signatures_std), np.array(found_signatures_pct) + np.array(found_signatures_std), color=model_color, alpha=0.15)
+            ax.fill_between(x, np.array(found_signatures_pct) - np.array(found_signatures_sd), np.array(found_signatures_pct) + np.array(found_signatures_sd), color=model_color, alpha=0.15)
 
             ax.plot(x, found_alerts_pct, marker=model_marker, linestyle="--", linewidth=2.2, color=model_color, label=f"{model_label} Alerts")
-            ax.fill_between(x, np.array(found_alerts_pct) - np.array(found_alerts_std), np.array(found_alerts_pct) + np.array(found_alerts_std), color=model_color, alpha=0.08)
+            ax.fill_between(x, np.array(found_alerts_pct) - np.array(found_alerts_sd), np.array(found_alerts_pct) + np.array(found_alerts_sd), color=model_color, alpha=0.08)
 
         # ax.set_xlabel("Strategies")
         ax.set_ylabel("Correctly Identified (%)")

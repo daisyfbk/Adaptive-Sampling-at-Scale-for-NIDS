@@ -8,7 +8,6 @@ import json
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator
 from matplotlib.lines import Line2D
 from pathlib import Path
 
@@ -49,30 +48,21 @@ def process_eve_file(
     dataset_name,
     pcap_name,
     alerts_in_flow_distribution,
-    alerts_by_severity,
     alerts_position,
     flow_size_distribution,
-    netflow_size_distribution,
-    alerted_flow_size_distribution,
     rules_severity_mapping,
 ):
     """Process a single eve.json file and populate the data structures."""
     flow_lengths = {}
-    netflow_lengths = {}
     with open(eve_file, 'r') as f:
         for line in f:
             event = json.loads(line)
             flow_id = event.get("flow_id", "")
             flow_data = event.get(event.get("event_type"), {})
             if event.get("event_type") == "flow":
-                total_packets = flow_data.get("pkts_toserver", 0) + flow_data.get("pkts_toclient", 0)
-                if flow_id and total_packets > 0:
-                    flow_lengths[flow_id] = max(flow_lengths.get(flow_id, 0), total_packets)
-            elif event.get("event_type") == "netflow":
-                total_packets = flow_data.get("pkts", 0)
-                if flow_id and total_packets > 0:
-                    netflow_lengths[flow_id] = max(netflow_lengths.get(flow_id, 0), total_packets)
-
+                flow_lengths[flow_id] = {"to_server": max(flow_data.get("pkts_toserver", 0), flow_lengths.get(flow_id, {}).get("to_server", 0)),
+                                                "to_client": max(flow_data.get("pkts_toclient", 0), flow_lengths.get(flow_id, {}).get("to_client", 0))}
+            
     alerts_already_seen = {}
     alerted_flow_ids = set()
     with open(eve_file, 'r') as f:
@@ -90,66 +80,50 @@ def process_eve_file(
                 signature_key = f"{alert_data.get('signature_id', '')}:{alert_data.get('rev', '')}"
                 if signature_key not in alerts_already_seen[flow_id]:
                     alerts_already_seen[flow_id].add(signature_key)
-                    packet_num_in_alert = flow_data.get("pkts_toserver", 0) + flow_data.get("pkts_toclient", 0)
-                    alerts_in_flow_distribution[dataset_name][pcap_name].append(packet_num_in_alert)
+                    direction = event.get("direction", "")
+                    if "server" in direction:
+                        alerted_pkt_pos = flow_data.get("pkts_toserver", 0)
+                        full_flow_length = flow_lengths.get(flow_id, 0)["to_server"]
+                    elif "client" in direction:
+                        alerted_pkt_pos = flow_data.get("pkts_toclient", 0)
+                        full_flow_length = flow_lengths.get(flow_id, 0)["to_client"]
+                
+                    alerts_in_flow_distribution[dataset_name][pcap_name].append(alerted_pkt_pos)
+                    if full_flow_length not in alerts_position[dataset_name][pcap_name]:
+                        alerts_position[dataset_name][pcap_name][full_flow_length] = []
 
-                    full_flow_length = flow_lengths.get(flow_id, 0)
-                    if full_flow_length > 0:
-                        alert_relative_pos = packet_num_in_alert / full_flow_length
-                        if full_flow_length not in alerts_position[dataset_name][pcap_name]:
-                            alerts_position[dataset_name][pcap_name][full_flow_length] = []
-
-                        alerts_position[dataset_name][pcap_name][full_flow_length].append(packet_num_in_alert) #alert_relative_pos)
+                    alerts_position[dataset_name][pcap_name][full_flow_length].append(alerted_pkt_pos)
                                         
                     severity = str(alert_data.get("severity", "unknown"))
                     rule_severity = rules_severity_mapping.get(signature_key, None)
                     severity = f"{severity}:{rule_severity}" if rule_severity else severity
-                    if severity not in alerts_by_severity[dataset_name][pcap_name]:
-                        alerts_by_severity[dataset_name][pcap_name][severity] = []
-                    alerts_by_severity[dataset_name][pcap_name][severity].append(packet_num_in_alert)
 
-                    if packet_num_in_alert > 200:
-                        print(f"  Alert: {alert_data.get('signature', '')}, Severity: {severity}, Position in Bidirectional Flow: {packet_num_in_alert}")
+                    if alerted_pkt_pos > 100:
+                        print(f"  Alert: {alert_data.get('signature', '')}, Severity: {severity}, Position in Flow: {alerted_pkt_pos}")
                         print(f"    Src IP: {event.get('src_ip', '')}, Dst IP: {event.get('dest_ip', '')}, Src Port: {event.get('src_port', '')}, Dst Port: {event.get('dest_port', '')}, Protocol: {event.get('proto', '')}")
 
-    flow_size_distribution[dataset_name][pcap_name].extend(flow_lengths.values())
-    netflow_size_distribution[dataset_name][pcap_name].extend(netflow_lengths.values())
-    alerted_flow_size_distribution[dataset_name][pcap_name].extend(
-        [flow_lengths[flow_id] for flow_id in alerted_flow_ids if flow_id in flow_lengths and flow_lengths[flow_id] > 0]
-    )
+    temp = [v.values() for v in flow_lengths.values()]
+    flow_size_distribution[dataset_name][pcap_name].extend(v for sublist in temp for v in sublist)
 
 def parse_files(folder_path, rules_severity_mapping):
     alerts_in_flow_distribution = {}
-    alerts_by_severity = {}
     alerts_position = {}   
     flow_size_distribution = {}
-    netflow_size_distribution = {}
-    alerted_flow_size_distribution = {}
     
     for dataset_folder in folder_path.iterdir():
-        if "CICIoT" in dataset_folder.name:
-            print(f"Skipping {dataset_folder.name} ")
-            continue
-
         if dataset_folder.is_dir():
             dataset_name = dataset_folder.name
             alerts_in_flow_distribution[dataset_name] = {}
-            alerts_by_severity[dataset_name] = {}
             alerts_position[dataset_name] = {}
             flow_size_distribution[dataset_name] = {}
-            netflow_size_distribution[dataset_name] = {}
-            alerted_flow_size_distribution[dataset_name] = {}
             
             for pcap_folder in dataset_folder.iterdir():
                 print(f"Processing {dataset_name} - {pcap_folder.name}")
                 if pcap_folder.is_dir():
                     pcap_name = pcap_folder.name
                     alerts_in_flow_distribution[dataset_name][pcap_name] = []
-                    alerts_by_severity[dataset_name][pcap_name] = {}
                     alerts_position[dataset_name][pcap_name] = {}
                     flow_size_distribution[dataset_name][pcap_name] = []
-                    netflow_size_distribution[dataset_name][pcap_name] = []
-                    alerted_flow_size_distribution[dataset_name][pcap_name] = []
                     
                     eve_file = pcap_folder / "eve.json"
                     if eve_file.exists():
@@ -158,21 +132,15 @@ def parse_files(folder_path, rules_severity_mapping):
                             dataset_name,
                             pcap_name,
                             alerts_in_flow_distribution,
-                            alerts_by_severity,
                             alerts_position,
                             flow_size_distribution,
-                            netflow_size_distribution,
-                            alerted_flow_size_distribution,
                             rules_severity_mapping,
                         )
     
     return (
         alerts_in_flow_distribution,
-        alerts_by_severity,
         alerts_position,
         flow_size_distribution,
-        netflow_size_distribution,
-        alerted_flow_size_distribution,
     )
 
 # Plots the CDF of alert positions in flows for all datasets in a single graph, with a note about the 90th percentile for each dataset.
@@ -196,7 +164,6 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
                 cdf = [i / len(sorted_counts) for i in range(1, len(sorted_counts) + 1)]
                 ax.plot(sorted_counts, cdf, label=dataset_name, color=colors[idx], linewidth=3)
         
-        #ax.set_title("CDF of Alert Positions in Bidirectional Flows")
         ax.set_xlabel("Alert Position (packets)")
         ax.set_ylabel("CDF")
         ax.set_xscale("log")
@@ -205,7 +172,7 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
 
         if percentile_90 > 0:
             ax.text(
-                0.69,
+                0.76,
                 0.14,
                 f'90th Percentile\n' + '\n'.join([
                     f'{dataset_name}: {np.percentile(all_counts, 90):.0f}'
@@ -338,11 +305,8 @@ def main():
     rules_severity_mapping = parse_rules(args.ruleset)
     (
         alerts_in_flow_distribution,
-        alerts_by_severity,
         alerts_position,
         flow_length_distribution,
-        netflow_length_distribution,
-        alerted_flow_length_distribution,
     ) = parse_files(folder_path, rules_severity_mapping)
 
     plt.rcParams.update({'font.size': 14})
