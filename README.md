@@ -1,4 +1,4 @@
-# Dynamic Per-Flow Sampling for Signature-based NIDS
+# Adaptive Per-Flow Sampling for Signature-based NIDS
 
 This work contains the source code for the proposal and the experiments for the paper: 
 
