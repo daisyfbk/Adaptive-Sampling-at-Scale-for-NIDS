@@ -114,7 +114,7 @@ Matplotlib was used for plotting and the files are located at `evaluation/plotti
 
 - `motivation_plots.py` was used for the motivation in the initial sections of the paper. 
 - `generate_cdf_of_flows.py` was used to generate the CDF plot of the flow models and is used with the results of the `evaluation/etc/modelled_flows/` folder.
-- `pkts_and_alerts.py` was used to generate the main graphs and the CPU empircal test, and should be used with the output folder selected for the `main.sh` script. 
+- `pkts_and_alerts.py` was used to generate the main graphs and the CPU empirical test, and should be used with the output folder selected for the `main.sh` script. 
 
 
 ### Configuring CCTRACK and Suricata
