@@ -123,8 +123,8 @@ To start with, follow the installation steps shown in the [updated cctrack repo]
 
 ```
 ├── cctrack
-├── dyflow
+├── <this repo>
 ```
 
-Compile the cctrack and install it. Inserting the module is done by the `main.sh` script. The final step is to replace the `source-pfring.c` file in your Suricata folder. Go to it, `cd plugins/pfring/`, `rm source-pfring.c`, and `cp /dyflow/evaluation/etc/cctrack_and_suricata/source-pfring.c plugins/pfring/`.
+Compile the cctrack and install it. Inserting the module is done by the `main.sh` script. The final step is to replace the `source-pfring.c` file in your Suricata folder. Go to it, `cd plugins/pfring/`, `rm source-pfring.c`, and `cp <this repo>/evaluation/etc/cctrack_and_suricata/source-pfring.c plugins/pfring/`.
 
