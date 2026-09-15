@@ -3,7 +3,9 @@ datasets/
 results/
 *pcaps/
 
-graphs/
+*graphs/
+*.png
+*.eps
 
 debug
 target
