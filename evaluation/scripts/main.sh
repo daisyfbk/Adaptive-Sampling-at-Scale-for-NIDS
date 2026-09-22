@@ -2,7 +2,7 @@
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo "Usage: $0 <mode> <output_folder> <loops>" 
-    echo "  mode: no_background | normal"
+    echo "  mode: no_background | normal | varied"
     echo "  output_folder: path to the output folder"
     echo "  loops: number of loops to run (default: 1)"
     exit 1
@@ -12,8 +12,8 @@ mode=$1
 output_folder=$2
 loops=${3:-1}
 
-if [[ "$mode" != "no_background" && "$mode" != "normal" ]]; then
-    echo "Invalid mode: $mode. Must be one of: no_background or normal"
+if [[ "$mode" != "no_background" && "$mode" != "normal" && "$mode" != "varied" ]]; then
+    echo "Invalid mode: $mode. Must be one of: no_background, normal or varied"
     exit 1
 fi
 
@@ -59,14 +59,19 @@ time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
 
-flows_file_configs=("4000000_AGH.txt 35" "4000000_CICIDS2017_Monday.txt 30" ) #  "4000000_BRAS.txt 10"  
+# "4000000_BRAS.txt 10"  "4000000_CICIDS2017_Monday.txt 30"
+flows_file_configs=("4000000_AGH.txt 35")
+
+# Varied mode settings is different since it only applies to one traffic model
+if [[ "$mode" == "varied" ]]; then
+    flows_file_configs=("4000000_CICIDS2017_Monday.txt 30")
+fi
+
 stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
 
-
-
 # Static flow sampling configurations (packets window_size)
-flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60" "15") # "5" "1"
+flow_packet_sample_n=("50") #("1000" "500" "100" "50" "25" "10")
+flow_packet_sample_t=("60") #  "15" "5" "1"
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
@@ -80,12 +85,12 @@ queue_packet_sample_configs=("20" "2")
 fill_level=4
 
 # Proposal settings
-proposal_cpu_thresholds=("75.0")
-proposal_monitoring_iterval_ms=("1000")
+proposal_cpu_thresholds=("65.0") # "75.0" "70.0" 
+proposal_monitoring_iterval_ms=("125")
 
 ### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
 proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-proposal_monitoring_iterval_ms=("250" "500" "1000")
+proposal_monitoring_iterval_ms=("125" "500" "1000")
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -146,7 +151,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                 fi
                 for i in $(seq 1 $loops); do
                     # Reload modules for every loop to ensure a clean state
-                    if [[ $sampling_mode == *"cctrack"* ]]; then
+                    if [[ $sampling_mode == *"cctrack"* ]] || [[ $sampling_mode == *"no_sampling_pfring"* ]]; then
                         if lsmod | grep -q cctrack_plugin; then
                             sudo rmmod cctrack_plugin
                         fi
@@ -155,18 +160,19 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         fi
                         sleep 5
                         cd $cctrack_folder/code/PF_RING-9.3.0/kernel/
-                        sudo insmod pf_ring.ko min_num_slots=596175 enable_tx_capture=0 transparent_mode=2
-                        cd $cctrack_folder/code/PF_RING-9.3.0/kernel/plugins/
-                        sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
-                                K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=3850000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
-                        
+                        sudo insmod pf_ring.ko min_num_slots=171000 enable_tx_capture=0
+                        if [[ $sampling_mode == *"cctrack"* ]]; then
+                            cd $cctrack_folder/code/PF_RING-9.3.0/kernel/plugins/
+                            sudo insmod cctrack_plugin.ko ht_size=335544320 K_I_dividend=1 K_I_divisor=1073 K_D_dividend=1500 \
+                                    K_D_divisor=1 K_P_divisor=1 K_P_dividend=3333333 inertia=8 sample_limit=1100000 buffer_target_fill_level=$fill_level inertia_pkt=1 warn_min_sample_rate=64
+                        fi
                         cd $source_folder
                         sleep 5
                     fi
 
-                    output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
-                    if [[ $mode == "no_background" ]]; then
-                        output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
+                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
+                    if [[ $mode == "normal" ]]; then
+                        output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
                     fi
 
                     output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
@@ -201,7 +207,6 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
                     else
                         sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
-
                     fi
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     
@@ -227,7 +232,11 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                        ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
+                        if [[ $mode == "varied" ]]; then
+                            ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_and_throughput.py -f $flows_file --max_rate $rate -d $time_to_run -t Monday-WorkingHours_throughput.csv -l $trex_experiments_folder/out/trex.log"
+                        else
+                            ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
+                        fi
                     fi
                     
                     wait $tcpreplay_pid

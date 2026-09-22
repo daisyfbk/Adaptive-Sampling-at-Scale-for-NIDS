@@ -72,7 +72,9 @@ while [[ $SECONDS -lt $end ]]; do
     bytes_processed=$((bytes_processed + bytes_interval))
     packets_processed=$((packets_processed + packets_interval))
 
-    echo "$bytes_interval,$packets_processed" >> "$out_file"
+    throughput_gbps=$(echo "scale=2; ($bytes_interval*8 / $time_interval) / 1024 / 1024 / 1024" | bc)
+
+    echo "$bytes_interval,$packets_processed,$throughput_gbps" >> "$out_file"
 
     if [[ $bytes_interval -gt 0 ]]; then
         reports_with_data=$((reports_with_data + 1))

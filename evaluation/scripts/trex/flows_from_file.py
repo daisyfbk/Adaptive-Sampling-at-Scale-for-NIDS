@@ -1,17 +1,18 @@
 #!/usr/bin/env python
 
 import sys
-
-sys.path.append("/opt/trex/v3.08/trex_client/interactive/trex/examples/stl/")
-
-import stl_path
-from trex.stl.api import *
 import argparse
 import ipaddress
 import json
 import string
 import random
 import time
+import os
+
+sys.path.append("/opt/trex/v3.08/trex_client/interactive/trex/examples/stl/")
+
+import stl_path
+from trex.stl.api import *
 
 BASE_DST_IP = "192.168.0.0"
 BASE_SRC_IP = "172.16.0.0"
@@ -193,7 +194,8 @@ if __name__ == "__main__":
     parser.add_argument('-l', '--log_file', type=str, help='Optional JSON log file for stats output')
 
     args = parser.parse_args()
-    args.flows_file = "/home/rising/trex_code/etc/flows/" + args.flows_file
-
+    
+    args.flows_file = os.path.dirname(os.path.abspath(__file__)) + "/flows/" + args.flows_file
+ 
     print(args.flows_file)
     run(args)
