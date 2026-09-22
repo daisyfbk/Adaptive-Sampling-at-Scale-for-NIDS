@@ -71,7 +71,7 @@ fn process_args() -> ParsedArgs {
     };
 }
 
-fn update_sampling_value(bpf_object: &libbpf_rs::Object, packets_to_sample: u32) {
+fn update_sampling_value(bpf_object: &libbpf_rs::Object, packets_to_sample: u16) {
     if let Some(map) = bpf_object.maps().find(|x| x.name() == "sampling_value") {
         let mut config = Vec::new();
         config.extend_from_slice(&packets_to_sample.to_le_bytes());
@@ -122,23 +122,23 @@ fn compute_metrics_outcome(avg_cpu_usage: f32, drops_percent: f32) -> (Outcome, 
     - CPU usage increase, decrease the sampling value (fewer packets are sent) by a factor related to how far the current CPU usage is from the threshold (the further, the more decrease)
     - Dropped packets increase, increase the sampling value by a factor of 3, reducing the number of packets significantly
 */
-fn next_packets_to_sample_from_outcome(current_packets_to_sample: u32, outcome: Outcome, drops_percent: f32, current_cpu_usage: f32) -> u32 {
+fn next_packets_to_sample_from_outcome(current_packets_to_sample: u16, outcome: Outcome, drops_percent: f32, current_cpu_usage: f32) -> u16 {
     match outcome {
         Outcome::Nothing => current_packets_to_sample,
         Outcome::CpuUsageDecrease => {
             let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-            let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)).ceil() as u32;
+            let new_value = (current_packets_to_sample as f32 / (1.0 - diff / 100.0)).ceil() as u16;
             println!("(Info) Multiplying packets_to_sample by {} due to CPU usage decrease outcome. Diff: {:.2}%, Old value: {}, New value: {}", 1.0 / (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
             new_value
         }
         Outcome::CpuUsageIncrease => {
             let diff = (CPU_USAGE_LIMIT - current_cpu_usage).abs();
-            let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)).ceil() as u32;
+            let new_value = (current_packets_to_sample as f32 * (1.0 - diff / 100.0)).ceil() as u16;
             println!("(Info) Multiplying packets_to_sample by {} due to CPU usage increase outcome. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - diff / 100.0), diff, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)
         }
         Outcome::DroppedPacketsIncrease => {
-            let  new_value = (current_packets_to_sample as f32 * (1.0 - drops_percent / 100.0).powi(2)).ceil() as u32;
+            let  new_value = (current_packets_to_sample as f32 * (1.0 - drops_percent / 100.0).powi(2)).ceil() as u16;
             println!("(Info) Multiplying packets_to_sample by {} due to dropped packets outcome. Diff: {:.2}%, Old value: {}, New value: {}", (1.0 - drops_percent / 100.0).powi(2), drops_percent, current_packets_to_sample, new_value);
             max(MIN_SAMPLE, new_value)
         }
@@ -195,8 +195,8 @@ fn main() {
     );
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
 
-    let mut packets_to_sample = STARTING_SAMPLE;
-
+    let mut packets_to_sample: u16 = std::u16::MAX;
+    
     let mut prev_suricata_packets: u64 = 0;
     let mut prev_suricata_drops: u64 = 0;
     let mut drops_percent: f32 = 0.0;

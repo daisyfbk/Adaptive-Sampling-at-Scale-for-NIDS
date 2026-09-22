@@ -2,7 +2,6 @@ import os
 import json
 import re
 
-
 def parse_suricata_stats_log(path, name="stats.log"):
     total_alerts = 0
     total_packets = 0    
@@ -160,27 +159,6 @@ def parse_cpu_usage_log(path, name="cpu_usage.log"):
     
     return cpu_usage_list
 
-def process_baseline(input_folder, parsed_results):
-    baseline_folder = os.path.join(input_folder, "baseline")
-    if os.path.isdir(baseline_folder):
-        strategy = "baseline"
-        if strategy not in parsed_results:
-            parsed_results[strategy] = {}
-        
-        packets, drops, alerts_count = parse_suricata_stats_log(baseline_folder)
-        alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(baseline_folder)
-
-        result_loop = {
-            "strategy": strategy,
-            "packets": packets,
-            "alerts_count": alerts_count,
-            "alerts": alerts_already_seen,
-            "unique_alerts": unique_alerts,
-            "unique_signatures": unique_signatures
-        }
-
-        parsed_results[strategy] = result_loop
-
 def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=None):
     cores = cores.split("_")[0]
     skip_for_core = folders_to_skip.get(cores, set()) if folders_to_skip else set()
@@ -230,24 +208,37 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
                 }
                 parsed_results[cores][strategy].append(result_loop)
              
-def parse_folders(input_folder, parsed_results=None, folders_to_skip=None, parse_baseline=True):
+def parse_experiments(input_folder, parsed_results=None, folders_to_skip=None):
     if parsed_results is None:
         parsed_results = {}
-
-    if parse_baseline and "baseline" not in parsed_results:
-        process_baseline(input_folder, parsed_results)
 
     for cores in os.listdir(input_folder):
         cores_folder = os.path.join(input_folder, cores)
         if not os.path.isdir(cores_folder):
             continue
-        
-        if cores == "baseline":
-            continue
 
         print(f"Parsing results for {cores} cores in {cores_folder}...")
         process_non_baseline(cores_folder, cores, parsed_results, folders_to_skip=folders_to_skip)
     return parsed_results
+
+def parse_baseline(input_folder):
+    baseline_results = None
+    if os.path.isdir(input_folder):
+        strategy = "baseline"
+        packets, _, alerts_count = parse_suricata_stats_log(input_folder)
+        alerts_already_seen, unique_alerts, unique_signatures = parse_eve_json(input_folder)
+
+        result_loop = {
+            "strategy": strategy,
+            "packets": packets,
+            "alerts_count": alerts_count,
+            "alerts": alerts_already_seen,
+            "unique_alerts": unique_alerts,
+            "unique_signatures": unique_signatures
+        }
+
+        baseline_results = result_loop
+    return baseline_results
 
 def serialize_sets(obj):
     if isinstance(obj, set):

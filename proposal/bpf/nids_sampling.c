@@ -52,7 +52,7 @@ struct {
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __type(key, __u32);
-    __type(value, __u32);
+    __type(value, __u16);
     __uint(max_entries, 1);
 } sampling_value SEC(".maps");
 /* ----------------------------- */
@@ -143,7 +143,7 @@ int nids_sampling(struct xdp_md *ctx) {
             return XDP_PASS;
         }
 
-        __u32 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
+        __u16 *packets_to_sample = bpf_map_lookup_elem(&sampling_value, &key);
         if (packets_to_sample && *packets_to_sample > 0 && flow->packets > (__u64)(*packets_to_sample)){
             return XDP_DROP;
         }

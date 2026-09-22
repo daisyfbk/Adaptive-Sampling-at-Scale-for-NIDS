@@ -7,7 +7,6 @@ from matplotlib.lines import Line2D
 
 colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#9467bd"]
 
-
 def read_flows(filename):
     packets = []
     bytes = []
@@ -23,34 +22,8 @@ def read_flows(filename):
     
     return packets, bytes
 
-# def plot_cdf(packets, output_file):
-#     fig, ax = plt.subplots(1, 1, figsize=(10, 4))
-
-#     # Flow-count CDF: each flow contributes equally.
-#     sorted_packets = np.sort(packets)
-#     cdf_packets = np.arange(1, len(sorted_packets) + 1) / len(sorted_packets)
-#     ax.plot(sorted_packets, cdf_packets, color=colors[0], label='Flow Length', linewidth=3)
-
-#     # Packet-weighted CDF: each flow contributes proportionally to its size.
-#     unique_flow_lengths, num_flows_per_length = np.unique(sorted_packets, return_counts=True)
-#     packets_per_flowsize = unique_flow_lengths * num_flows_per_length
-#     cdf_packet_share = np.cumsum(packets_per_flowsize) / np.sum(packets_per_flowsize)
-#     ax.plot(unique_flow_lengths, cdf_packet_share, linestyle="--", color=colors[1], label='Packet Share', linewidth=3)
-
-#     ax.set_xlabel('Packets')
-#     ax.set_ylabel('CDF')
-#     ax.set_xscale('log')
-#     ax.grid(True)
-#     ax.legend(loc='lower right', fontsize=12)
-    
-#     plt.tight_layout()
-#     plt.savefig(output_file, dpi=400)
-#     print(f"Plot saved to {output_file}")
-#     plt.savefig(output_file.replace(".png", ".eps"))
-
 def plot_combined_cdf(subfolder_data, output_file):
-    """Plot CDF for all subfolders on a single figure."""
-    fig, ax = plt.subplots(1, 1, figsize=(10, 6))
+    _, ax = plt.subplots(1, 1, figsize=(10, 6))
     model_handles = []
     
     for idx, (subfolder_name, packets) in enumerate(subfolder_data.items()):
