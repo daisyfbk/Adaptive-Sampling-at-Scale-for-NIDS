@@ -190,7 +190,7 @@ def process_non_baseline(input_folder, cores, parsed_results, folders_to_skip=No
 
                 rx_packets = parse_rx_log(final_folder_path)
                 if "no_sampling" in strategy:
-                    rx_packets = packets_rx_by_suricata # Since there is no filtering, anythihng that didn't go to suricata as lost by the system
+                    rx_packets = packets_rx_by_suricata # Since there is no filtering, anything that didn't go to Suricata was lost by the system
                 if "no_sampling" not in strategy and "cctrack" not in strategy:
                     rx_packets = parse_xdp_log(final_folder_path) 
 

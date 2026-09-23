@@ -2,7 +2,7 @@
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo "Usage: $0 <mode> <output_folder> <loops>" 
-    echo "  mode: no_background | normal | varied"
+    echo "  mode: no_background | normal | fluctuating"
     echo "  output_folder: path to the output folder"
     echo "  loops: number of loops to run (default: 1)"
     exit 1
@@ -12,8 +12,8 @@ mode=$1
 output_folder=$2
 loops=${3:-1}
 
-if [[ "$mode" != "no_background" && "$mode" != "normal" && "$mode" != "varied" ]]; then
-    echo "Invalid mode: $mode. Must be one of: no_background, normal or varied"
+if [[ "$mode" != "no_background" && "$mode" != "normal" && "$mode" != "fluctuating" ]]; then
+    echo "Invalid mode: $mode. Must be one of: no_background, normal or fluctuating"
     exit 1
 fi
 
@@ -59,19 +59,18 @@ time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
 
-# "4000000_BRAS.txt 10"  "4000000_CICIDS2017_Monday.txt 30"
-flows_file_configs=("4000000_AGH.txt 35")
+flows_file_configs=("4000000_AGH.txt 35" "4000000_BRAS.txt 10"  "4000000_CICIDS2017_Monday.txt 30")
 
-# Varied mode settings is different since it only applies to one traffic model
-if [[ "$mode" == "varied" ]]; then
+# fluctuating mode settings is different since it only applies to one traffic model
+if [[ "$mode" == "fluctuating" ]]; then
     flows_file_configs=("4000000_CICIDS2017_Monday.txt 30")
 fi
 
 stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
 
 # Static flow sampling configurations (packets window_size)
-flow_packet_sample_n=("50") #("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60") #  "15" "5" "1"
+flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
+flow_packet_sample_t=("60" "15") 
 for packets in "${flow_packet_sample_n[@]}"; do
     for window_size in "${flow_packet_sample_t[@]}"; do
         flow_packet_sample_configs+=("$packets $window_size")
@@ -85,12 +84,12 @@ queue_packet_sample_configs=("20" "2")
 fill_level=4
 
 # Proposal settings
-proposal_cpu_thresholds=("65.0") # "75.0" "70.0" 
+proposal_cpu_thresholds=("65.0")
 proposal_monitoring_iterval_ms=("125")
 
 ### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
-proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-proposal_monitoring_iterval_ms=("125" "500" "1000")
+# proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+# proposal_monitoring_iterval_ms=("125" "500" "1000")
 for threshold in "${proposal_cpu_thresholds[@]}"; do
     for interval in "${proposal_monitoring_iterval_ms[@]}"; do
         proposal_configs+=("$threshold $interval")
@@ -112,9 +111,9 @@ for flows_file_config in "${flows_file_configs[@]}"; do
         
         for sampling_mode in "${stategies[@]}"; do
             ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            if [[ $sampling_mode != *"proposal"* ]]; then
-                continue
-            fi
+            # if [[ $sampling_mode != *"proposal"* ]]; then
+            #     continue
+            # fi
             # Determine which configurations to use based on sampling mode
             if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
                 sampling_configs=("${flow_packet_sample_configs[@]}")
@@ -232,7 +231,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
                         printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                        if [[ $mode == "varied" ]]; then
+                        if [[ $mode == "fluctuating" ]]; then
                             ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_and_throughput.py -f $flows_file --max_rate $rate -d $time_to_run -t Monday-WorkingHours_throughput.csv -l $trex_experiments_folder/out/trex.log"
                         else
                             ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"

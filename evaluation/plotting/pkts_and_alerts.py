@@ -26,7 +26,6 @@ def get_strategies_and_names(parsed_results, cores, amt=9):
             6 if "cctrack" in s else
             7 if "proposal_65.0_125" in s 
             else 8
-
         )
     )
 
@@ -49,7 +48,7 @@ def get_strategies_and_names(parsed_results, cores, amt=9):
             strategies_names.append(f"CCTrack")
         elif "proposal" in strategy:
             split_text = strategy.split("_", 1)
-            strategies_names.append("Our Work")
+            strategies_names.append("ASFlow")
         
     return strategies[:amt], strategies_names[:amt]
 
@@ -218,7 +217,7 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, type_label=
 
     ax.set_xticks(x)
     if show_xticks:
-        ax.set_xticklabels(strategies_names, rotation=25, ha='center', fontsize=12)
+        ax.set_xticklabels(strategies_names, rotation=35, ha='center', fontsize=12)
     else:
         ax.set_xticklabels([])
 
@@ -237,16 +236,16 @@ def plot_three_profile_packets_and_alerts(per_type_results, baseline_results, ou
     lowered_type_keys = {type.lower(): type for type in per_type_results.keys()}
     shared_types = [lowered_type_keys[type] for type in requested_shared_types if type in lowered_type_keys]
 
-    # if len(shared_types) < 3:
-    #     print("One or more profile (AGH, BRAS, CICIDS2017_Monday) are missing from the results. Skipping stacked shared plot.")
-    #     print(shared_types)
+    if len(shared_types) < 3:
+        print("One or more profile (AGH, BRAS, CICIDS2017_Monday) are missing from the results. Skipping stacked shared plot.")
+        print(shared_types)
 
     shared_cores = set(per_type_results[shared_types[0]].keys())
     for type in shared_types:
         shared_cores &= (set(per_type_results[type].keys()))
 
     for cores in sorted(shared_cores):
-        #if len(shared_types) == 3:
+        if len(shared_types) == 3:
             fig_shared, axes = plt.subplots(3, 1, figsize=(13, 15), sharex=True)
 
             ref_strategies, ref_strategy_names = get_strategies_and_names(per_type_results[shared_types[0]], cores)
@@ -393,8 +392,8 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
     flow_strategy_pattern = re.compile(r"flow_packet_sample_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
     proposal_strategy_pattern = re.compile(r"proposal_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
 
-    if sampling_type not in {"flow_sampling", "proposal"}:
-        raise ValueError("sampling_type must be 'flow_sampling' or 'proposal'")
+    if sampling_type not in {"flow_packet_sample", "proposal"}:
+        raise ValueError("sampling_type must be 'flow_packet_sample' or 'proposal'")
 
     for cores in sorted(parsed_results.keys()):
         if (cores == "baseline") or (cores == "8"):
@@ -402,7 +401,7 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
 
         configurations = []
         for strategy in parsed_results[cores].keys():
-            if sampling_type == "flow_sampling":
+            if sampling_type == "flow_packet_sample":
                 match = flow_strategy_pattern.search(strategy)
             elif sampling_type == "proposal":
                 match = proposal_strategy_pattern.search(strategy)
@@ -434,7 +433,7 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
             ax.set_xticklabels([f"{t:g}" for t in t_values])
             ax.set_yticks(np.arange(len(n_values)))
             ax.set_yticklabels([f"{n:g}" for n in n_values])
-            ax.set_xlabel(f"R ({'s' if 'flow_sampling' in sampling_type else 'ms'})")
+            ax.set_xlabel(f"R ({'s' if 'flow_packet_sample' in sampling_type else 'ms'})")
             ax.set_ylabel("N")
             ax.set_title(title)
 
@@ -473,7 +472,7 @@ def plot_proposal_cpu_test(parsed_results, baseline_results, output_folder):
             time = strategy.split("_")[2]
             if time not in per_time_data:
                 per_time_data[time] = {"cpus": [], "alerts": [], "signatures": [], "drops": []}
-            
+
             correct_alerts = []
             correct_signatures = []
             drops = []
@@ -491,22 +490,24 @@ def plot_proposal_cpu_test(parsed_results, baseline_results, output_folder):
             per_time_data[time]["signatures"].append(np.mean(correct_signatures))
             per_time_data[time]["drops"].append(np.mean(drops))
             
+        ordered_time_data = dict(sorted(per_time_data.items(), key=lambda item: float(item[0])))
+
         _, ax = plt.subplots(figsize=(10, 6))
-        x = per_time_data[time]["cpus"]
+        x = ordered_time_data[next(iter(ordered_time_data))]["cpus"]
         linestyle_colors = {"alerts": {"color": colors[0], "linestyle": "-"}, 
                                 "signatures": {"color": colors[1], "linestyle": "--"},
                                     "drops": {"color": colors[2], "linestyle": "-."}}
-        for i, time in enumerate(per_time_data):
-            ax.plot(x,  per_time_data[time]["alerts"], color=linestyle_colors["alerts"]["color"], linestyle=linestyle_colors["alerts"]["linestyle"], marker=markers[i % len(markers)])
-            ax.plot(x,  per_time_data[time]["signatures"], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], marker=markers[i % len(markers)])
-            ax.plot(x,  per_time_data[time]["drops"], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], marker=markers[i % len(markers)])
+        for i, time in enumerate(ordered_time_data):
+            ax.plot(x,  ordered_time_data[time]["alerts"], color=linestyle_colors["alerts"]["color"], linestyle=linestyle_colors["alerts"]["linestyle"], marker=markers[i % len(markers)])
+            ax.plot(x,  ordered_time_data[time]["signatures"], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], marker=markers[i % len(markers)])
+            ax.plot(x,  ordered_time_data[time]["drops"], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], marker=markers[i % len(markers)])
 
         handles = [
             mlines.Line2D([], [], color=linestyle_colors["alerts"]["color"], linestyle=linestyle_colors["alerts"]["linestyle"], label='Correct Alerts'),
             mlines.Line2D([], [], color=linestyle_colors["signatures"]["color"], linestyle=linestyle_colors["signatures"]["linestyle"], label='Correct Signatures'),
             mlines.Line2D([], [], color=linestyle_colors["drops"]["color"], linestyle=linestyle_colors["drops"]["linestyle"], label='Dropped Packets'),
         ]
-        handles.extend((mlines.Line2D([], [], color="gray", linestyle="none", marker=markers[i % len(per_time_data)], label=f'$T$ = {t}ms') for i, t in enumerate(per_time_data)))
+        handles.extend((mlines.Line2D([], [], color="gray", linestyle="none", marker=markers[i % len(ordered_time_data)], label=f'$T$ = {t}ms') for i, t in enumerate(ordered_time_data)))
 
         ax.set_ylim(-5, 105)
         ax.set_ylabel("Percentage (%)")
@@ -551,12 +552,11 @@ def main():
             print(f"type folder {path} does not exist. Skipping.")
             continue
         
-        if type.lower() not in {"agh", "bras", "cicids2017_monday", "no_background", "varied"}:
-            print(f"type {type} is not one of AGH/BRAS/CICIDS2017/no_background/varied. Skipping.")
+        if type.lower() not in {"agh", "bras", "cicids2017_monday", "no_background", "fluctuating"}:
+            print(f"type {type} is not one of AGH/BRAS/CICIDS2017/no_background/fluctuating. Skipping.")
             continue
 
         print(f"Processing folder {type}")
-
         if type not in per_type_results:
             per_type_results[type] = {}
 
@@ -573,9 +573,10 @@ def main():
         else:
             plot_cpu_usage(parsed_results, output_type_folder, type)
             plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "proposal")
+            plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "flow_packet_sample")
 
     if not args.plot_cpu:
-        plot_single_profile_packets_and_alerts(per_type_results, baseline_results, "varied", args.output_folder, amt=9)
+        plot_single_profile_packets_and_alerts(per_type_results, baseline_results, "fluctuating", args.output_folder, amt=9)
         plot_single_profile_packets_and_alerts(per_type_results, baseline_results, "no_background", args.output_folder, amt=7)
         plot_three_profile_packets_and_alerts(per_type_results, baseline_results, args.output_folder)
 

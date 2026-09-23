@@ -72,7 +72,6 @@ def plot_flow_sampling_limitations(parsed_results, output_folder):
         plt.savefig(output_path, dpi=400)
         plt.close(fig)
 
-
 def main():
     parser = argparse.ArgumentParser(description='Process input and output folders')
     parser.add_argument('-i', '--input_folder', type=str, help='Path to input folder with all models', required=True)
@@ -103,7 +102,6 @@ def main():
 
     plt.rcParams.update({'font.size': 14})
     plot_flow_sampling_limitations(per_model_results, args.output_folder)
-
 
 if __name__ == '__main__':
     main()
