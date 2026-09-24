@@ -1,7 +1,7 @@
 # Adaptive Sampling at Scale for Signature-based NIDS
 
 This repository contains the source code for the proposal and the experiments for the paper: [Do Not (Over)feed the Suricatae: Adaptive
-Sampling at Scale for Signature-based NIDS]()
+Sampling at Scale for Signature-based NIDS]().
 
 ## Repository Structure
 
@@ -14,8 +14,7 @@ Sampling at Scale for Signature-based NIDS]()
 
 ## ASFlow
 
-ASFlow monitors CPU usage and packet drops from an existing Suricata deployment and adjusts the sampling rate for it.
-Pass to it the interface Suricata is attached to, the folder where Suricata logs its outputs, and the CPU cores/threads pinned for Suricata.
+ASFlow monitors CPU usage and packet drops from an existing Suricata deployment and adjusts the sampling rate for it. Pass to it the interface Suricata is attached to, the folder where Suricata logs its outputs, and the CPU cores/threads pinned for Suricata.
 
 To run it:
 ```bash
@@ -28,12 +27,12 @@ sudo ./target/release/asflow -i <SURICATA_INTERFACE> -s <SURICATA_OUTPUT_FOLDER>
 
 ### Dependencies
 
-- Rust
+- Rust.
 - eBPF and XDP with an interface that supports XDP_DRV mode.
 
 ## Experiments
 
-The following sections described the setup of the experiments performed in the paper. All results, generated graphs and the evaluated pcaps are in [this Figshare repository](https://figshare.com/s/792d9045a103ae7e4e57)
+The following sections described the setup of the experiments performed in the paper. All results, generated graphs and the evaluated pcaps are in [this Figshare repository](https://figshare.com/s/792d9045a103ae7e4e57).
 
 ### Dependencies and Quick Start
 
@@ -73,7 +72,7 @@ Finally, you need to use **Python 3.11** with TRex. The latest TRex version is n
 When running TRex, watch out for the *mac_sec* module, as the lack of it might cause some errors with little explanation. Verify and install it if needed:
 ```bash
 modinfo macsec
-sudo apt-get install linux-modules-extra-$(uname -r) # Install it
+sudo apt-get install linux-modules-extra-$(uname -r) # Installs it
 ```
 
 #### Running
