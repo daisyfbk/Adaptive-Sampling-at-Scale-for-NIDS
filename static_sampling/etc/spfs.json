@@ -1,4 +1,4 @@
 {
-    "packets": 500,
-    "window_size": 60
+    "packets": 50,
+    "window_size": 15
 }

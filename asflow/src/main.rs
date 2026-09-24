@@ -28,7 +28,7 @@ use crate::utils::monitoring::*;
 struct Args {
     #[arg(short, long, required = true, help = "Network interface to attach the XDP program to")]
     interface: String,
-    #[arg(short, long, required = true, help = "Suricata folder to monitor")]
+    #[arg(short, long, required = true, help = "Suricata folder to monitor for alerts and droped packets")]
     suricata_folder: String,
     #[arg(short, long, required = true, help = "Suricata cores range (e.g., 16-32 or 16,32)")]
     cores_range: String,

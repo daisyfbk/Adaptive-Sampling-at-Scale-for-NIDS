@@ -83,7 +83,7 @@ fn main() {
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let mut bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
 
-    if sampling_name == "packet_sample" {
+    if sampling_name == "packet_sampling" {
         let packets = read_packet_sampling_config(sampling_filepath);
         let percentage = ((1.0 / packets as f64) * SAMPLING_SCALE) as u32 ;
         println!("Configuring sampling strategy `{}` with 1 packet for every {} ({}%) ", sampling_name, packets, percentage);
