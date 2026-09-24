@@ -1,16 +1,15 @@
 # Adaptive Sampling at Scale for Signature-based NIDS
 
-This repository contains the source code for the proposal and the experiments for the paper: [Do Not (Over)feed the Suricatae: Adaptive
+This repository contains the source code of ASFlow and the experiments for the paper: [Do Not (Over)feed the Suricatae: Adaptive
 Sampling at Scale for Signature-based NIDS]().
 
 ## Repository Structure
 
-- **analyzing_alerts**: Contains the analysis of multiple datasets with Suricata to evaluate flow length and alert positions. More info on the folder's README.
-- **asflow**: Code for ASFlow, the proposed adaptive per-flow sampling proposal.
-- **evaluation**: Folder containing the configuration files, rules, and scripts to evaluate the different NIDS deployment/sampling strategies.
+- **analyzing_alerts**: Contains the analysis of multiple datasets with Suricata to evaluate flow lengths and alert positions. More info on the folder's README.
+- **asflow**: Code for ASFlow, the proposed adaptive and scalable per-flow sampling algorithm.
+- **evaluation**: Folder containing the configuration files and scripts to evaluate the different NIDS deployment/sampling strategies.
 - **rulesets**: The rulesets usde for the experiments in both `analyzing_alerts` and `evaluation`.
 - **static_sampling**: Default sampling approaches: queue-based packet sampling (PS) and sequential per-flow sampling (SPFS).
-
 
 ## ASFlow
 
