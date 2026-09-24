@@ -1,5 +1,11 @@
 #!/bin/bash
 
+####
+#
+# Script for monitoring network interface throughput and packet processing during an experiment
+#
+#### 
+
 set -u
 
 usage() {

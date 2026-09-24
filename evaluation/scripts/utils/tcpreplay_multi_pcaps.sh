@@ -1,3 +1,11 @@
+#!/bin/bash
+
+####
+#
+# Script for replaying multiple pcap files using tcpreplay with specified rate and merging the output logs
+#
+####
+
 if [[ "$#" -ne 5 ]]; then
     echo "Usage: $0 <pcap_folder> <interface> <wait_time> <target_seconds> <output_folder>"
     exit 1
@@ -74,7 +82,7 @@ for pcap in "${pcaps[@]}"; do
         echo
     } >> "$merged_error_file"
 
-    rm $output_file $error_file
+    rm "$output_file" "$error_file"
 done
 
 echo "Per-pcap logs written to: $output_folder"

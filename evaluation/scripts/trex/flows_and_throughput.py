@@ -1,5 +1,11 @@
 #!/usr/bin/env python
 
+####
+#
+# Script that uses TRex for generating flows following a traffic profile at specific speeds per second with a configurable maximum throughput
+#
+#### 
+
 import sys
 import argparse
 import ipaddress
@@ -19,9 +25,6 @@ BASE_SRC_IP = "172.16.0.0"
 
 START_PORT = 20
 END_PORT = 65535
-
-RATE = 10  # 50 # link percentage, used as mult in c.start()
-
 
 class FlowGen(object):
     def __init__(self, file_with_flows):
@@ -52,7 +55,7 @@ class FlowGen(object):
         return flows, amt_flows, total_bytes
 
     # For each unique (num_packets,num_bytes) flow configuration, calculate how many flows we need to create and the range of source IPs and ports to use for those flows
-    def create_range_for_streams(self, base_src_ip):
+    def __create_range_for_streams(self, base_src_ip):
         streams = []
         start_src_ip = base_src_ip
         start_port = START_PORT
@@ -102,7 +105,7 @@ class FlowGen(object):
         return streams
 
     # Create a sample packet for the stream based on the protocol and packet size (calculated from bytes_to_send / packets_to_send for the flow)
-    def create_pkt(self, protocol, pkt_size=0):
+    def __create_pkt(self, protocol, pkt_size=0):
         base_pkt_len = len(Ether() / IP() / TCP()) if protocol == "tcp" else len(Ether() / IP() / UDP())
 
         payload_data_len = max(0, pkt_size - base_pkt_len - 4)
@@ -115,33 +118,33 @@ class FlowGen(object):
 
         return pkt
 
-# Create streams based on the loaded flows and the calculated ranges of IPs and ports for each stream
-def get_streams(flow_gen, base_src_ip=BASE_SRC_IP):
-    ranges = flow_gen.create_range_for_streams(base_src_ip)
-    streams = []
+    # Create streams based on the loaded flows and the calculated ranges of IPs and ports for each stream
+    def get_streams(self, base_src_ip=BASE_SRC_IP):
+        ranges = self.__create_range_for_streams(base_src_ip)
+        streams = []
 
-    unique_entries = 0
-    for range_ in ranges:
-        vm_var = STLVM()
-        vm_var.tuple_var(
-            ip_min=range_['start_src_ip'], ip_max=range_['end_src_ip'],
-            port_min=range_['min_port'], port_max=range_['max_port'],
-            name='tuple'
-        )
-        unique_entries += ((range_['max_port'] - range_['min_port'] + 1) * (int(ipaddress.ip_address(range_['end_src_ip'])) - int(ipaddress.ip_address(range_['start_src_ip'])) + 1))
-        vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
-        vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
-        vm_var.fix_chksum()
+        unique_entries = 0
+        for range_ in ranges:
+            vm_var = STLVM()
+            vm_var.tuple_var(
+                ip_min=range_['start_src_ip'], ip_max=range_['end_src_ip'],
+                port_min=range_['min_port'], port_max=range_['max_port'],
+                name='tuple'
+            )
+            unique_entries += ((range_['max_port'] - range_['min_port'] + 1) * (int(ipaddress.ip_address(range_['end_src_ip'])) - int(ipaddress.ip_address(range_['start_src_ip'])) + 1))
+            vm_var.write(fv_name='tuple.ip', pkt_offset='IP.src')
+            vm_var.write(fv_name='tuple.port', pkt_offset='TCP.sport')
+            vm_var.fix_chksum()
 
-        pkt = flow_gen.create_pkt("tcp", pkt_size=range_['bytes_per_packet'])
-        stream = STLStream(
-            packet=STLPktBuilder(pkt=pkt, vm=vm_var),
-            mode=STLTXCont(percentage=range_['rate']),
-        )
-        streams.append(stream)
+            pkt = self.__create_pkt("tcp", pkt_size=range_['bytes_per_packet'])
+            stream = STLStream(
+                packet=STLPktBuilder(pkt=pkt, vm=vm_var),
+                mode=STLTXCont(percentage=range_['rate']),
+            )
+            streams.append(stream)
 
-    print("Total unique entries: %d" % unique_entries)
-    return streams
+        print("Total unique entries: %d" % unique_entries)
+        return streams
 
 
 def read_throughput_file(throughput_file):
@@ -159,7 +162,7 @@ def run(args):
         print("=== Starting TRex Client ===")
 
         flows_gen = FlowGen(args.flows_file)
-        streams = get_streams(flows_gen)
+        streams = flows_gen.get_streams()
         throughput_data = read_throughput_file(args.throughput_file)
 
         c.connect()
@@ -180,7 +183,7 @@ def run(args):
         interval = throughput_data[1][0] - throughput_data[0][0] if len(throughput_data) > 1 else 1.0
         start = time.time() 
         # For each interval in the throughput data, update the rate accordingly
-        for idx, (interval_start, desired_bytes_per_sec) in enumerate(throughput_data):
+        for idx, (_, desired_bytes_per_sec) in enumerate(throughput_data):
             # Convert bytes/sec to percentage of the link based on the the maximum througput on the file and the desired maximum rate
             rate_percentage = (desired_bytes_per_sec / max_throughput) * args.max_rate
             mult = f"{rate_percentage}%"
@@ -225,7 +228,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='TRex STL Client - simple proportional flow replay')
 
     parser.add_argument('-p', '--port', type=int, default=0, help='Port to send traffic on')
-    parser.add_argument('-d', '--duration', type=int, default=None, help='Duration of the traffic generation in seconds')
+    parser.add_argument('-d', '--duration', type=int, default=10, help='Duration of the traffic generation in seconds')
     parser.add_argument('-f', '--flows_file', type=str, required=True, help='File containing flows (packets,bytes per line)')
     parser.add_argument('-t', '--throughput_file', type=str, required=True, help='File containing throughput info (time,bytes per second)')
     parser.add_argument('--max_rate', type=float, default=30.0, help='Maximum rate percentage for traffic generation in percentage')

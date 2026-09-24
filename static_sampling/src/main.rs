@@ -29,7 +29,7 @@ struct Args {
     save_flow_sizes: Option<String>,
 }
 
-fn read_queue_packet_config(sampling_filepath: &Path) -> u32 {
+fn read_packet_sampling_config(sampling_filepath: &Path) -> u32 {
     let config_data = fs::read_to_string(sampling_filepath).expect("Failed to read sampling config file");
     let config_json: serde_json::Value = serde_json::from_str(&config_data).expect("Failed to parse JSON");
     
@@ -38,7 +38,7 @@ fn read_queue_packet_config(sampling_filepath: &Path) -> u32 {
     return packets as u32;
 }
 
-fn read_flow_packet_sample(sampling_filepath: &Path) -> (u32, f64) {
+fn read_spfs_config(sampling_filepath: &Path) -> (u32, f64) {
     let config_data = fs::read_to_string(sampling_filepath).expect("Failed to read sampling config file");
     let config_json: serde_json::Value = serde_json::from_str(&config_data).expect("Failed to parse JSON");
     
@@ -83,8 +83,8 @@ fn main() {
     let data: &[u8] = &fs::read(ebpf_file_path.replace(".c", ".o")).unwrap();
     let mut bpf_object = libbpf_rs::ObjectBuilder::default().open_memory(data).unwrap().load().unwrap();
 
-    if sampling_name == "queue_packet_sample" {
-        let packets = read_queue_packet_config(sampling_filepath);
+    if sampling_name == "packet_sample" {
+        let packets = read_packet_sampling_config(sampling_filepath);
         let percentage = ((1.0 / packets as f64) * SAMPLING_SCALE) as u32 ;
         println!("Configuring sampling strategy `{}` with 1 packet for every {} ({}%) ", sampling_name, packets, percentage);
         let map_name = "queue_monitor";
@@ -98,8 +98,8 @@ fn main() {
                 }
             }
         }
-    } else if sampling_name == "flow_packet_sample" {
-        let (packets, window_size) = read_flow_packet_sample(sampling_filepath);
+    } else if sampling_name == "spfs" {
+        let (packets, window_size) = read_spfs_config(sampling_filepath);
         let final_window_size = (window_size * NANOSECONDS_IN_SECOND as f64) as u64; // Convert to nanoseconds for the eBPF code
         println!("Configuring sampling strategy `{}` with packets={} and window_size={} seconds", sampling_name, packets, window_size);
         let map_name = "sampler_map";

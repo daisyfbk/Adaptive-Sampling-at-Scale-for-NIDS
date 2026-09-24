@@ -1,5 +1,11 @@
 #!/bin/bash
 
+####
+#
+# Script used to evaluate ASFlow agaianst different sampling strategies in different experimental setups
+#
+#### 
+
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     echo "Usage: $0 <mode> <output_folder> <loops>" 
     echo "  mode: no_background | normal | fluctuating"
@@ -18,10 +24,9 @@ if [[ "$mode" != "no_background" && "$mode" != "normal" && "$mode" != "fluctuati
 fi
 
 source_folder="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-
 echo "Source folder: $source_folder"
 
-### "Outside" side settings where no suricata runs
+### Traffic generation VM settings
 tx_host="rising"
 tx_ip="10.231.0.101"
 tx_interface="ens16f1np1"
@@ -32,98 +37,99 @@ trex_cores="2-7"
 trex_folder="/opt/trex/v3.08/" # Defaul installation path
 trex_experiments_folder="~/trex_code/" # Crerate a trex_code folder in the home directory of the tx_host and copy the pcaps and scripts to it
 
-### CCTRACK settings
+### Strategies folders 
 cctrack_folder=$source_folder"/../../../cctrack/"
+static_sampling_folder=$source_folder"/../../static_sampling/"
+asflow_folder=$source_folder"/../../asflow/"
 
-### "Suricata" side settings where suricata runs
+### "Suricata" machine settings where suricata runs
 suricata_interface="ens1f0np0"
 
-ebpf_sampling_folder=$source_folder"/../../baseline_strategies/"
-proposal_folder=$source_folder"/../../proposal/"
-
-config=$source_folder/../etc/config/suricata.yaml
+suricata_config=$source_folder/../etc/config/suricata.yaml
 ruleset=$source_folder/../../rulesets/emerging-all.rules
 
 rx_nic_cores="9-47"
 rx_nic_cores_num=39
 
-xdp_core="9"
+xdp_core="9" # Used for asflow and the static sampling strategies
 
 suricata_management_core="9-10"
 suricata_threads=(16)
 
+# Configure interface
 bash ./utils/setup.sh $suricata_interface $rx_nic_cores_num $rx_nic_cores
 
-# Experiment settings
+### Experiment settings
 time_to_monitor=100
 time_to_run=60
 time_to_send_pcaps=50
 
 flows_file_configs=("4000000_AGH.txt 35" "4000000_BRAS.txt 10"  "4000000_CICIDS2017_Monday.txt 30")
-
 # fluctuating mode settings is different since it only applies to one traffic model
 if [[ "$mode" == "fluctuating" ]]; then
     flows_file_configs=("4000000_CICIDS2017_Monday.txt 30")
 fi
 
-stategies=("no_sampling" "no_sampling_pfring" "proposal" "flow_packet_sample" "queue_packet_sample" "cctrack") # Keep this order
+
+### Settings for the different sampling strategies
+stategies=("no_sampling" "no_sampling_pfring" "asflow" "spfs" "packet_sampling" "cctrack") # Keep this order
 
 # Static flow sampling configurations (packets window_size)
-flow_packet_sample_n=("1000" "500" "100" "50" "25" "10")
-flow_packet_sample_t=("60" "15") 
-for packets in "${flow_packet_sample_n[@]}"; do
-    for window_size in "${flow_packet_sample_t[@]}"; do
-        flow_packet_sample_configs+=("$packets $window_size")
+spfs_n=("1000" "500" "100" "50" "25" "10")
+spfs_t=("60" "15") 
+for packets in "${spfs_n[@]}"; do
+    for window_size in "${spfs_t[@]}"; do
+        spfs_configs+=("$packets $window_size")
     done
 done
 
 # Packet sampling configurations
-queue_packet_sample_configs=("20" "2")
+packet_sampling_configs=("20" "2")
 
 ## CCTrack settings
 fill_level=4
 
-# Proposal settings
-proposal_cpu_thresholds=("65.0")
-proposal_monitoring_iterval_ms=("125")
+# ASFlow settings
+asflow_cpu_thresholds=("65.0")
+asflow_monitoring_iterval_ms=("125")
 
-### (CPU TEST) Proposal configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
-# proposal_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
-# proposal_monitoring_iterval_ms=("125" "500" "1000")
-for threshold in "${proposal_cpu_thresholds[@]}"; do
-    for interval in "${proposal_monitoring_iterval_ms[@]}"; do
-        proposal_configs+=("$threshold $interval")
+### (CPU TEST) ASFlow configurations (CPU threshold, monitoring interval) for CPU test. For doing the CPU test, uncomment these values and comment the ones below
+# asflow_cpu_thresholds=("0.0" "5.0" "10.0" "15.0" "20.0" "25.0" "30.0" "35.0" "40.0" "45.0" "50.0" "55.0" "60.0" "65.0" "70.0" "75.0" "80.0" "85.0" "90.0" "95.0" "100.0")
+# asflow_monitoring_iterval_ms=("125" "500" "1000")
+for threshold in "${asflow_cpu_thresholds[@]}"; do
+    for interval in "${asflow_monitoring_iterval_ms[@]}"; do
+        asflow_configs+=("$threshold $interval")
     done
 done
 
 printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '#'
-echo "Starting performance experiment --- Mode: $mode; Loops: $loops; Ruleset: $ruleset; config: $config;\n"
+echo "Starting performance experiment --- Mode: $mode; Loops: $loops; Ruleset: $ruleset; config: $suricata_config;\n"
 for flows_file_config in "${flows_file_configs[@]}"; do
     read -r flows_file rate <<< "$flows_file_config"
 
     for threads in "${suricata_threads[@]}"; do
+
         suricata_thread_range="11-$(($threads + 10))"
         suricata_cores_range="9-$(($threads + 10))"
-
-        sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
-        sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $config
-        sed -i "/pfring:/,/cluster-id/ s/threads: .*/threads: $threads /" $config
+        sed -i "/af-packet:/,/cluster-id/ s/threads: .*/threads: $threads /" $suricata_config
+        sed -i "/worker-cpu-set:/,/mode/ s/cpu: .*/cpu: [ $suricata_thread_range ]/" $suricata_config
+        sed -i "/pfring:/,/cluster-id/ s/threads: .*/threads: $threads /" $suricata_config
         
         for sampling_mode in "${stategies[@]}"; do
-            ### (CPU TEST) Only run the proposal, uncomment if doing the CPU test
-            # if [[ $sampling_mode != *"proposal"* ]]; then
+            ### (CPU TEST) Only run asflow, uncomment if doing the CPU test
+            # if [[ $sampling_mode != *"asflow"* ]]; then
             #     continue
             # fi
-            # Determine which configurations to use based on sampling mode
-            if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
-                sampling_configs=("${flow_packet_sample_configs[@]}")
-                sampling_config_file=$ebpf_sampling_folder/etc/flow_packet_sample.json
-            elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
-                sampling_configs=("${queue_packet_sample_configs[@]}")
-                sampling_config_file=$ebpf_sampling_folder/etc/queue_packet_sample.json
-            elif [[ $sampling_mode == *"proposal"* ]]; then
-                sampling_configs=("${proposal_configs[@]}")
-                sampling_config_file=$proposal_folder/src/utils/constants.rs
+            # Determine which configurations to use based on the sampling mode
+            if [[ $sampling_mode == *"spfs"* ]]; then
+                sampling_configs=("${spfs_configs[@]}")
+                sampling_config_file=$static_sampling_folder/etc/spfs.json
+            elif [[ $sampling_mode == *"packet_sampling"* ]]; then
+                sampling_configs=("${packet_sampling_configs[@]}")
+                sampling_config_file=$static_sampling_folder/etc/packet_sampling.json
+            elif [[ $sampling_mode == *"asflow"* ]]; then
+                sampling_configs=("${asflow_configs[@]}")
+                sampling_config_file=$asflow_folder/src/utils/constants.rs
             else
                 sampling_configs=("dummy") # For no_sampling, use a single dummy config
                 unset sampling_config_file
@@ -132,24 +138,48 @@ for flows_file_config in "${flows_file_configs[@]}"; do
             echo "Running sampling mode: $sampling_mode with Suricata threads: $threads"
             for sample_config in "${sampling_configs[@]}"; do
                 echo "Sample config: $sample_config"
-                # Update the sampling config in the JSON configuration file (only for sampling modes)
-                if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
+                # Update the sampling config in the JSON configuration file (only for static sampling modes)
+                if [[ $sampling_mode == *"spfs"* ]]; then
                     read -r packets window_size <<< "$sample_config"
-                    echo "Updating sampling config: packets=$packets, window_size=$window_size"
+                    echo "Updating SPFS config: packets=$packets, window_size=$window_size"
                     sed -i "s/\"packets\":.*/\"packets\": $packets,/" $sampling_config_file
                     sed -i "s/\"window_size\":.*/\"window_size\": $window_size/" $sampling_config_file
-                elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
+                elif [[ $sampling_mode == *"packet_sampling"* ]]; then
                     read -r packets <<< "$sample_config"
-                    echo "Updating sampling config: packets=$packets"
+                    echo "Updating packet sampling config: packets=$packets"
                     sed -i "s/\"packets\":.*/\"packets\": $packets/" $sampling_config_file
-                elif [[ $sampling_mode == "proposal" ]]; then
+                elif [[ $sampling_mode == "asflow" ]]; then
                     read -r threshold interval <<< "$sample_config"
-                    echo "Updating proposal config: CPU threshold=$threshold, monitoring interval=$interval"
+                    echo "Updating ASFlow config: CPU threshold=$threshold, monitoring interval=$interval"
                     sed -i "s/CPU_USAGE_LIMIT: f32 =.*/CPU_USAGE_LIMIT: f32 =  $threshold;/" $sampling_config_file
                     sed -i "s/MONITORING_INTERVAL: u64 =.*/MONITORING_INTERVAL: u64 =  $interval;/" $sampling_config_file
                 fi
+
                 for i in $(seq 1 $loops); do
-                    # Reload modules for every loop to ensure a clean state
+                    ### Create output folder for the current loop and sampling mode
+                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
+                    if [[ $mode == "normal" ]]; then
+                        output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
+                    fi
+
+                    output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
+                    if [[ $sampling_mode == *"spfs"* ]]; then
+                        output_folder_final=$output_folder_temp/"spfs_${packets}_${window_size}"/"loop_$i/"
+                    elif [[ $sampling_mode == *"packet_sampling"* ]]; then
+                        output_folder_final=$output_folder_temp/"packet_sampling_${packets}"/"loop_$i/"
+                    elif [[ $sampling_mode == "asflow" ]]; then
+                        output_folder_final=$output_folder_temp/"asflow_${threshold}_${interval}"/"loop_$i/"
+                    fi
+
+                    if [[ "$0" != /* ]]; then
+                        output_folder_final="$source_folder"/"$output_folder_final"
+                    fi
+
+                    mkdir -p "$output_folder_final"
+                    rm -f "$output_folder_final"/*
+
+
+                    ### Reload PF_RING and CCTrack modules for every loop to ensure a clean state
                     if [[ $sampling_mode == *"cctrack"* ]] || [[ $sampling_mode == *"no_sampling_pfring"* ]]; then
                         if lsmod | grep -q cctrack_plugin; then
                             sudo rmmod cctrack_plugin
@@ -169,53 +199,35 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         sleep 5
                     fi
 
-                    output_folder_temp="$output_folder"/"$mode"/"$threads""_cores"/
-                    if [[ $mode == "normal" ]]; then
-                        output_folder_temp="$output_folder"/"$mode"_$(basename $flows_file .txt)/"$threads""_cores"/
-                    fi
-
-                    output_folder_final=$output_folder_temp/$sampling_mode/"loop_$i/"
-                    if [[ $sampling_mode == *"flow_packet_sample"* ]]; then
-                        output_folder_final=$output_folder_temp/"flow_packet_sample_${packets}_${window_size}"/"loop_$i/"
-                    elif [[ $sampling_mode == *"queue_packet_sample"* ]]; then
-                        output_folder_final=$output_folder_temp/"queue_packet_sample_${packets}"/"loop_$i/"
-                    elif [[ $sampling_mode == "proposal" ]]; then
-                        output_folder_final=$output_folder_temp/"proposal_${threshold}_${interval}"/"loop_$i/"
-                    fi
-
-                    if [[ "$0" != /* ]]; then
-                        output_folder_final="$source_folder"/"$output_folder_final"
-                    fi
-                    mkdir -p "$output_folder_final"
-                    rm -f "$output_folder_final"/*
-
-                    # Start sampling/proposal if needed
+                    ### Build and start static sampling or asflow if needed
                     if [[ ( ($sampling_mode == *"queue"*) || ($sampling_mode == *"flow"*) ) && -v sampling_config_file ]]; then
-                        cargo build --manifest-path $ebpf_sampling_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $ebpf_sampling_folder/target/debug/baseline_strategies -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
+                        cargo build --manifest-path $static_sampling_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $static_sampling_folder/target/debug/static_sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
-                    elif [[ $sampling_mode == *"proposal"* && -v sampling_config_file ]]; then
-                        echo $proposal_folder
-                        cargo build --manifest-path $proposal_folder/Cargo.toml
-                        sudo numactl -C $xdp_core $proposal_folder/target/debug/proposal -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
+                    elif [[ $sampling_mode == *"asflow"* && -v sampling_config_file ]]; then
+                        echo $asflow_folder
+                        cargo build --manifest-path $asflow_folder/Cargo.toml
+                        sudo numactl -C $xdp_core $asflow_folder/target/debug/asflow -i $suricata_interface -s "$output_folder_final" -c $suricata_cores_range > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
                     fi
                     
+                    ### Run Suricata in daemon mode and start monitoring
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     if [[ $sampling_mode == *"cctrack"* ]] || [[ $sampling_mode == *"no_sampling_pfring"* ]]; then
-                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
+                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $suricata_config -S $ruleset --pfring=$suricata_interface -l "$output_folder_final" -D
                     else
-                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
+                        sudo numactl -C $suricata_cores_range suricata -vvvv -c $suricata_config -S $ruleset --af-packet=$suricata_interface -l "$output_folder_final" -D
                     fi
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
                     
                     echo "Starting mpstat and RX/TX monitoring..."
                     mpstat -o JSON -P $suricata_cores_range 1 $time_to_monitor > "$output_folder_final"/cpu_usage.log 2>&1 &
-                    bash monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
+                    bash $source_folder/monitoring/monitor_interface.sh $suricata_interface rx $time_to_monitor "$output_folder_final" &
                     monitor_pid=$!
 
+                    ### Begin traffic generation with Tcpreplay and TRex
                     printf '%*s\n\n' "${COLUMNS:-$(tput cols)}" '' | tr ' ' '-'
-                    echo "Sending Traffic with TCPReplay..."
+                    echo "Sending Traffic with Tcpreplay..."
                     time_to_wait_pcaps=15
                     # AGH takes longer for TREX to start sending, so we set a longer waiting time for the pcaps to be sent
                     if [[ "$flows_file" == *"AGH"* ]]; then
@@ -226,7 +238,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     ssh $tx_host@$tx_ip "bash $trex_experiments_folder/tcpreplay_multi_pcaps.sh $trex_experiments_folder/pcaps/ $tx_interface $time_to_wait_pcaps $time_to_send_pcaps $trex_experiments_folder/out/" &
                     tcpreplay_pid=$!
 
-                    # --- Mode-specific traffic generation and monitoring ---
+                    # Mode-specific traffic generation and monitoring
                     if [[ "$mode" != "no_background" ]]; then
                         ssh $tx_host@$tx_ip "cd $trex_folder && sudo ./t-rex-64 -i" > "$output_folder_final"/trex_server.log 2>&1 &
                         sleep 5
@@ -237,10 +249,10 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                             ssh $tx_host@$tx_ip "source ~/trex_venv/bin/activate && python3 $trex_experiments_folder/flows_from_file.py -f $flows_file -r $rate -d $time_to_run -l $trex_experiments_folder/out/trex.log"
                         fi
                     fi
-                    
                     wait $tcpreplay_pid
-                    scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
 
+                    ### Collect TRex output and relevant system statistics
+                    scp $tx_host@$tx_ip:"$trex_experiments_folder/out/*" "$output_folder_final"
                     if [[ "$sampling_mode" == *"cctrack"* ]] || [[ "$sampling_mode" == *"no_sampling_pfring"* ]]; then
                         cp /proc/net/pf_ring/*$suricata_interface* "$output_folder_final"
                         cp /proc/net/pf_ring/info "$output_folder_final"
@@ -250,7 +262,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                         fi
                     fi
 
-                    # --- Cleanup ---
+                    ### Cleanup
                     echo "Finished sending traffic"
                     if [[ -f /usr/local/var/run/suricata.pid ]]; then
                         echo "Stopping Suricata..."

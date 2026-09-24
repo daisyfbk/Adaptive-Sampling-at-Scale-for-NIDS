@@ -1,5 +1,12 @@
 #!/bin/bash
 
+####
+#
+# Cleanup script for stopping all running processes related to the experiment when using CTRL-C to terminate the experiment
+#
+#### 
+
+
 pkill -f 'main.sh'
 pkill -f 'monitor_interface.sh'
 

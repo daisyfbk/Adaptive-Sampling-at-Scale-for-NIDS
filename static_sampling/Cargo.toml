@@ -1,13 +1,11 @@
 [package]
-name = "proposal"
+name = "static_sampling"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-libbpf-rs = "0.26.1"
+libbpf-rs = "0.24.8"
 ctrlc = "3.1"
 libc = "0.2"
-chrono = "0.4.41"
 clap = { version = "4.5.39", features = ["derive"]}
-sysinfo = "0.38.3"
-notify = "6.1"
+serde_json = {version = "1.0.140", features = ["preserve_order"]}

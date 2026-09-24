@@ -1,5 +1,11 @@
 #!/usr/bin/env python
 
+####
+#
+# Script that uses TRex for generating flows following a traffic profile at a constant throughput
+#
+#### 
+
 import sys
 import argparse
 import ipaddress
@@ -20,8 +26,7 @@ BASE_SRC_IP = "172.16.0.0"
 START_PORT = 20
 END_PORT = 65535
 
-RATE = 10  # 50 # link percentage, used as mult in c.start()
-
+RATE = 10  # link percentage, used as mult in c.start()
 
 class FlowGen(object):
     def __init__(self, file_with_flows):
@@ -142,7 +147,6 @@ class FlowGen(object):
 
         print("Total unique entries: %d" % unique_entries)
         return streams
-
 
 def run(args):
     c = STLClient()

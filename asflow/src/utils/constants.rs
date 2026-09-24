@@ -1,5 +1,5 @@
-pub const MONITORING_INTERVAL: u64 =  1000;
-pub const CPU_USAGE_LIMIT: f32 =  90.0;
+pub const MONITORING_INTERVAL: u64 =  125;
+pub const CPU_USAGE_LIMIT: f32 =  65.0;
 
 pub const MIN_SAMPLE : u16 = 10;
 

@@ -1,27 +1,29 @@
-# Adaptive Sampling at Scale for NIDS
+# Adaptive Sampling at Scale for Signature-based NIDS
 
-This work contains the source code for the proposal and the experiments for the paper: 
+This repository contains the source code for the proposal and the experiments for the paper: [Do Not (Over)feed the Suricatae: Adaptive
+Sampling at Scale for Signature-based NIDS]()
 
 ## Repository Structure
 
 - **analyzing_alerts**: Contains the analysis of multiple datasets with Suricata to evaluate flow length and alert positions. More info on the folder's README.
-- **baseline_strategies**: Default sampling approaches: flow-packet sampling and queue-packet sampling.
+- **asflow**: Code for ASFlow, the proposed adaptive per-flow sampling proposal.
 - **evaluation**: Folder containing the configuration files, rules, and scripts to evaluate the different NIDS deployment/sampling strategies.
-- **proposal**: Code for the new dynamic per-flow sampling proposal.
 - **rulesets**: The rulesets usde for the experiments in both `analyzing_alerts` and `evaluation`.
+- **static_sampling**: Default sampling approaches: queue-based packet sampling (PS) and sequential per-flow sampling (SPFS).
 
-## Proposed Solution
 
-The proposed method monitors CPU usage and packet drops from an existing Suricata deployment and adjusts the sampling rate for it.
+## ASFlow
+
+ASFlow monitors CPU usage and packet drops from an existing Suricata deployment and adjusts the sampling rate for it.
 Pass to it the interface Suricata is attached to, the folder where Suricata logs its outputs, and the CPU cores/threads pinned for Suricata.
 
 To run it:
 ```bash
-cd proposal
+cd asflow
 
 cargo build -r
 
-sudo ./target/release/proposal -i <SURICATA_INTERFACE> -s <SURICATA_OUTPUT_FOLDER> -c <SURICATA_CORES_RANGE>
+sudo ./target/release/asflow -i <SURICATA_INTERFACE> -s <SURICATA_OUTPUT_FOLDER> -c <SURICATA_CORES_RANGE>
 ```
 
 ### Dependencies
