@@ -12,19 +12,19 @@ from parsing_files import parse_experiments, parse_baseline
 colors = ["#318526", "#FA5C06", "#4169E1", "#c8ac0d", "#9467bd"]
 markers = ["o", "v", "s", "D", "^", "*", "x", "p", "h"]
 
-
+# The strategies that will be compared in the final graphs
 def get_strategies_and_names(parsed_results, cores, amt=9):
     strategies = sorted(
         parsed_results[cores].keys(),
         key=lambda s: (
             0 if "no_sampling" in s else
-            1 if "queue_packet_sample_2" in s else
-            2 if "queue_packet_sample_20" in s else
-            3 if "flow_packet_sample_1000_15" in s else
-            4 if "flow_packet_sample_50_60" in s else
-            5 if "flow_packet_sample_25_60" in s else
+            1 if "packet_sampling_2" in s else
+            2 if "packet_sampling_20" in s else
+            3 if "spfs_1000_15" in s else
+            4 if "spfs_50_60" in s else
+            5 if "spfs_25_60" in s else
             6 if "cctrack" in s else
-            7 if "proposal_65.0_125" in s 
+            7 if "asflow_65.0_125" in s 
             else 8
         )
     )
@@ -35,18 +35,18 @@ def get_strategies_and_names(parsed_results, cores, amt=9):
             strategies_names.append("No Sampling")
         elif "pfring" in strategy:
             strategies_names.append("No Sampling\nPF_RING")
-        elif "flow_packet_sample" in strategy:
+        elif "spfs" in strategy:
             split_text = strategy.split("_")
             n = split_text[-2]
             t = split_text[-1]
             strategies_names.append(f"SPFS $N={n}$,\n$R={t}s$")
-        elif "queue_packet_sample" in strategy:
+        elif "packet_sampling" in strategy:
             split_text = strategy.split("_")
             n = split_text[-1]
             strategies_names.append(f"PS $N={n}$")
         elif "cctrack" in strategy:
             strategies_names.append(f"CCTrack")
-        elif "proposal" in strategy:
+        elif "asflow" in strategy:
             split_text = strategy.split("_", 1)
             strategies_names.append("ASFlow")
         
@@ -124,13 +124,13 @@ def compute_metrics(parsed_results, baseline_results, cores, strategies):
         mean_value, sd_value = __mean_sd(_found_signatures)
         found_signatures.append(mean_value)
         found_signatures_sd.append(sd_value)
-        print("Found signatures mean percentage:", mean_value)
+        print("Found signatures (%) mean: ", mean_value, " SD: ", sd_value)
 
         mean_value, sd_value = __mean_sd(_found_alerts)
         found_alerts.append(mean_value)
         found_alerts_sd.append(sd_value)
 
-        print("Found alerts percentage:", mean_value)
+        print("Found alerts (%) mean: ", mean_value, " SD: ", sd_value)
         print("*"*40)
 
     return {
@@ -261,7 +261,7 @@ def plot_three_profile_packets_and_alerts(per_type_results, baseline_results, ou
             for idx, type in enumerate(shared_types):
                 ax = axes[idx]
                 ax2 = ax.twinx()
-                print("type:", type, "Cores:", cores)
+                print("\n-------- type:", type, "Cores:", cores, " ------------------")
                 metrics_shared = compute_metrics(per_type_results[type], baseline_results, cores, common_strategies)
                 show_x = (idx == len(shared_types) - 1)
                 __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, type_label=type, show_legends=False, show_xticks=show_x)
@@ -303,10 +303,10 @@ def plot_cpu_usage(parsed_results, output_folder, type):
     # Colors for strategy types
     strategy_colors = {
         "no_sampling": "royalblue",
-        "flow_packet_sample": "wheat",
-        "queue_packet_sample": "#59a14f",
+        "spfs": "wheat",
+        "packet_sampling": "#59a14f",
         "cctrack": "orange",
-        "proposal": "firebrick"
+        "asflow": "firebrick"
     }
     
     for cores in sorted(parsed_results.keys()):
@@ -389,11 +389,11 @@ def __obtain_heatmap_matrix(parsed_results, cores, configurations, baseline_sign
 def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampling_type):
     baseline_signatures = set(baseline_results["unique_signatures"])
     baseline_alerts = set(baseline_results["unique_alerts"])
-    flow_strategy_pattern = re.compile(r"flow_packet_sample_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
-    proposal_strategy_pattern = re.compile(r"proposal_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
+    flow_strategy_pattern = re.compile(r"spfs_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
+    asflow_strategy_pattern = re.compile(r"asflow_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)$")
 
-    if sampling_type not in {"flow_packet_sample", "proposal"}:
-        raise ValueError("sampling_type must be 'flow_packet_sample' or 'proposal'")
+    if sampling_type not in {"spfs", "asflow"}:
+        raise ValueError("Sampling_type must be 'spfs' or 'asflow'")
 
     for cores in sorted(parsed_results.keys()):
         if (cores == "baseline") or (cores == "8"):
@@ -401,10 +401,10 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
 
         configurations = []
         for strategy in parsed_results[cores].keys():
-            if sampling_type == "flow_packet_sample":
+            if sampling_type == "spfs":
                 match = flow_strategy_pattern.search(strategy)
-            elif sampling_type == "proposal":
-                match = proposal_strategy_pattern.search(strategy)
+            elif sampling_type == "asflow":
+                match = asflow_strategy_pattern.search(strategy)
             
             if not match:
                 continue
@@ -433,7 +433,7 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
             ax.set_xticklabels([f"{t:g}" for t in t_values])
             ax.set_yticks(np.arange(len(n_values)))
             ax.set_yticklabels([f"{n:g}" for n in n_values])
-            ax.set_xlabel(f"R ({'s' if 'flow_packet_sample' in sampling_type else 'ms'})")
+            ax.set_xlabel(f"R ({'s' if 'spfs' in sampling_type else 'ms'})")
             ax.set_ylabel("N")
             ax.set_title(title)
 
@@ -457,17 +457,15 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
             plt.close()
 
 # Line plot comparing different CPU and T configurations
-def plot_proposal_cpu_test(parsed_results, baseline_results, output_folder):
+def plot_asflow_cpu_test(parsed_results, baseline_results, output_folder):
     baseline_signatures = set(baseline_results["unique_signatures"])
     baseline_alerts = set(baseline_results["unique_alerts"])
 
     for cores in sorted(parsed_results.keys()):
         per_time_data = {}
 
-        proposal_names = [name for name in parsed_results[cores].keys() if "proposal" in name]
-        sorted_proposal = sorted(proposal_names, key=lambda x: float(x.split("_")[1]))
-
-        for strategy in sorted_proposal:
+        asflow_names = [name for name in parsed_results[cores].keys() if "asflow" in name]
+        for strategy in sorted(asflow_names, key=lambda x: float(x.split("_")[1])):
             cpu = strategy.split("_")[1]
             time = strategy.split("_")[2]
             if time not in per_time_data:
@@ -517,7 +515,7 @@ def plot_proposal_cpu_test(parsed_results, baseline_results, output_folder):
         plt.tight_layout()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
         os.makedirs(final_output_folder, exist_ok=True)
-        output_path = os.path.join(final_output_folder, f"proposal_configurations_{cores}_cores.png")
+        output_path = os.path.join(final_output_folder, f"asflow_configurations_{cores}_cores.png")
         plt.savefig(output_path, dpi=400)
         plt.savefig(output_path.replace(".png", ".eps"), dpi=400)
         plt.close()
@@ -569,11 +567,11 @@ def main():
         plt.rcParams.update({'font.size': 14})
 
         if args.plot_cpu:
-            plot_proposal_cpu_test(parsed_results, baseline_results, output_type_folder)
+            plot_asflow_cpu_test(parsed_results, baseline_results, output_type_folder)
         else:
             plot_cpu_usage(parsed_results, output_type_folder, type)
-            plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "proposal")
-            plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "flow_packet_sample")
+            # plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "asflow")
+            plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "spfs")
 
     if not args.plot_cpu:
         plot_single_profile_packets_and_alerts(per_type_results, baseline_results, "fluctuating", args.output_folder, amt=9)

@@ -45,8 +45,7 @@ def plot_combined_cdf(subfolder_data, output_file):
     ax.set_ylabel('CDF')
     ax.set_xscale('log')
     ax.grid(True)
-
-
+    
     dataset_legend = ax.legend(handles=model_handles, loc="lower right", fontsize=12)
     ax.add_artist(dataset_legend)
     type_handles = [

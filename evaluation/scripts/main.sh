@@ -200,7 +200,7 @@ for flows_file_config in "${flows_file_configs[@]}"; do
                     fi
 
                     ### Build and start static sampling or asflow if needed
-                    if [[ ( ($sampling_mode == *"queue"*) || ($sampling_mode == *"flow"*) ) && -v sampling_config_file ]]; then
+                    if [[ ( ($sampling_mode == *"packet_sampling"*) || ($sampling_mode == *"spfs"*) ) && -v sampling_config_file ]]; then
                         cargo build --manifest-path $static_sampling_folder/Cargo.toml
                         sudo numactl -C $xdp_core $static_sampling_folder/target/debug/static_sampling -i $suricata_interface -s $sampling_config_file > "$output_folder_final"/sampling.log 2>&1 &
                         sampling_pid=$!
