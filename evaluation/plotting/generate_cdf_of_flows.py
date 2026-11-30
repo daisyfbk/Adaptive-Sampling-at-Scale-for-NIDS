@@ -23,7 +23,9 @@ def read_flows(filename):
     return packets, bytes
 
 def plot_combined_cdf(subfolder_data, output_file):
-    _, ax = plt.subplots(1, 1, figsize=(10, 6))
+    plt.rcParams.update({'font.size': 15})
+    
+    _, ax = plt.subplots(1, 1, figsize=(8, 6))
     model_handles = []
     
     for idx, (subfolder_name, packets) in enumerate(subfolder_data.items()):
@@ -46,13 +48,13 @@ def plot_combined_cdf(subfolder_data, output_file):
     ax.set_xscale('log')
     ax.grid(True)
     
-    dataset_legend = ax.legend(handles=model_handles, loc="lower right", fontsize=12)
+    dataset_legend = ax.legend(handles=model_handles, loc="lower right", fontsize=14)
     ax.add_artist(dataset_legend)
     type_handles = [
                 Line2D([0], [0], color="black", linewidth=2, linestyle="-", label="Flow Length"),
                 Line2D([0], [0], color="black", linewidth=2, linestyle="--", label="Packet Share"),
             ]
-    ax.legend(handles=type_handles, loc="lower left", bbox_to_anchor=(0.52, 0.0), fontsize=12)
+    ax.legend(handles=type_handles, loc="lower left", bbox_to_anchor=(0.68, 0.20), fontsize=14)
     ax.set_xscale("log")
     
     plt.tight_layout()

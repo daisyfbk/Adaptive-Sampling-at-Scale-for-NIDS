@@ -146,7 +146,7 @@ def parse_files(folder_path, rules_severity_mapping):
 # Plots the CDF of alert positions in flows for all datasets in a single graph, with a note about the 90th percentile for each dataset.
 def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
     if len(alerts_in_flow_distribution) > 0:
-        fig, ax = plt.subplots(figsize=(10, 6))
+        fig, ax = plt.subplots(figsize=(8, 6))
         
         all_data = []
         for pcap_dict in alerts_in_flow_distribution.values():
@@ -167,13 +167,13 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
         ax.set_xlabel("Alert Position (packets)")
         ax.set_ylabel("CDF")
         ax.set_xscale("log")
-        ax.legend(loc='best', fontsize=12)
+        ax.legend(loc='lower right', fontsize=14)
         ax.grid(True, alpha=0.4)
 
         if percentile_90 > 0:
             ax.text(
-                0.76,
-                0.14,
+                0.64,
+                0.17,
                 f'90th Percentile\n' + '\n'.join([
                     f'{dataset_name}: {np.percentile(all_counts, 90):.0f}'
                     for dataset_name, pcap_dict in alerts_in_flow_distribution.items()
@@ -181,7 +181,7 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
                     if all_counts
                 ]),
                 color='black',
-                fontsize=12,
+                fontsize=14,
                 ha='right',
                 va='center',
                 transform=ax.transAxes,
@@ -198,7 +198,7 @@ def plot_alert_cdf(alerts_in_flow_distribution, output_folder):
 
 # Relative position of the alert in the flow (alert position in flow / total flow size) for all datasets in a single graph
 def plot_hexbin_alerts_position(alerts_position, output_folder):
-    fig, ax = plt.subplots(figsize=(10,6))
+    fig, ax = plt.subplots(figsize=(8, 6))
     all_flow_lengths = []
     all_positions = []
     
@@ -232,7 +232,7 @@ def plot_hexbin_alerts_position(alerts_position, output_folder):
 # Based on the flow lengths collected from the eve.json files, plot one CDF per dataset for complete flow lengths in packets.
 def plot_flow_length_cdf_per_dataset(flow_length_distribution, output_folder, type="flow"):
     """Plot per-dataset flow-count CDF and packet-contribution CDF for flow lengths."""
-    fig, ax = plt.subplots(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(8, 6))
     dataset_p95_values = {}
     has_any_data = False
     dataset_handles = []
@@ -275,9 +275,9 @@ def plot_flow_length_cdf_per_dataset(flow_length_distribution, output_folder, ty
             Line2D([0], [0], color="black", linewidth=2, linestyle="-", label="Flow Length"),
             Line2D([0], [0], color="black", linewidth=2, linestyle="--", label="Packet Share"),
         ]
-        dataset_legend = ax.legend(handles=dataset_handles, loc="lower right", fontsize=12)
+        dataset_legend = ax.legend(handles=dataset_handles, loc="lower right", fontsize=14)
         ax.add_artist(dataset_legend)
-        ax.legend(handles=type_handles, loc="lower left", bbox_to_anchor=(0.57, 0.0), fontsize=12)
+        ax.legend(handles=type_handles, loc="lower left", bbox_to_anchor=(0.35, 0.0), fontsize=14)
         ax.set_xscale("log")
 
     ax.set_ylabel("CDF")
@@ -309,7 +309,7 @@ def main():
         flow_length_distribution,
     ) = parse_files(folder_path, rules_severity_mapping)
 
-    plt.rcParams.update({'font.size': 14})
+    plt.rcParams.update({'font.size': 16})
 
     plot_alert_cdf(alerts_in_flow_distribution, args.output_folder)
     plot_hexbin_alerts_position(alerts_position, args.output_folder)

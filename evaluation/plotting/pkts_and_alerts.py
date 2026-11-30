@@ -171,25 +171,25 @@ def __combined_metric_legend_handles():
 def __add_type_legend(ax, type_label):
     ax.text(
         0.5,
-        1.03,
+        1.04,
         type_label.upper(),
         transform=ax.transAxes,
-        #rotation=90,
         ha="center",
         va="center",
         fontsize=12,
         fontweight="bold",
     )
 
-def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, type_label=None, show_legends=True, show_xticks=True):
+def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, type_label=None, show_legends=True, show_xticks=True, skip_ylabel=False, fontsize=12):
     # Keep detection curves above bar stacks from the twin axis.
     ax.set_zorder(3)
     ax2.set_zorder(2)
     ax.patch.set_alpha(0.0)
 
     # Left axis: correctly identified metrics.
-    ax.set_ylabel('Correctly Identified (%)', color="black")
-    ax.tick_params(axis='y', labelcolor="black")
+    if not skip_ylabel:
+        ax.set_ylabel('Correctly Identified (%)', color="black", fontsize=fontsize)
+    ax.tick_params(axis='y', labelcolor="black",  labelsize=fontsize)
     ax.set_ylim(0, 105)
 
     ax.errorbar(x, metrics["found_signatures"], yerr=metrics["found_signatures_sd"], color="black", marker='s', linewidth=2, markersize=3, label='Correct Signatures (%)')
@@ -211,13 +211,21 @@ def __plot_packets_and_alerts(ax, ax2, x, metrics, strategies_names, type_label=
     ax2.bar(x, metrics["packets_dropped"], bottom=bottom1, yerr=metrics["packets_dropped_sd"], capsize=3, color=colors[1], alpha=0.8, label='Packets Dropped by Suricata')
     ax2.bar(x, metrics["packets_filtered"], bottom=bottom2, yerr=metrics["packets_filtered_sd"], capsize=3, color=colors[2], alpha=0.8, label='Packets Filtered by XDP')
     ax2.bar(x, metrics["packets_dropped_by_system"], bottom=bottom3, yerr=metrics["packets_dropped_by_system_sd"], capsize=3, color=colors[3], alpha=0.8, label='Packets Not RX by Suricata')
-    ax2.set_ylabel('Packets (%)', color='black')
-    ax2.tick_params(axis='y', labelcolor='black')
+    if not skip_ylabel:
+        ax2.set_ylabel('Packets (%)', color='black', fontsize=fontsize)
+    ax2.tick_params(axis='y', labelcolor='black', labelsize=fontsize)
     ax2.set_ylim(0, 105)
 
     ax.set_xticks(x)
     if show_xticks:
-        ax.set_xticklabels(strategies_names, rotation=35, ha='center', fontsize=12)
+        # Format labels: make 'asflow' bold
+        formatted_labels = []
+        for name in strategies_names:
+            if 'asflow' in name.lower():
+                formatted_labels.append(f'$\\mathbf{{{name}}}$')
+            else:
+                formatted_labels.append(name)
+        ax.set_xticklabels(formatted_labels, rotation=15, ha='center', fontsize=fontsize)
     else:
         ax.set_xticklabels([])
 
@@ -246,7 +254,7 @@ def plot_three_profile_packets_and_alerts(per_type_results, baseline_results, ou
 
     for cores in sorted(shared_cores):
         if len(shared_types) == 3:
-            fig_shared, axes = plt.subplots(3, 1, figsize=(13, 15), sharex=True)
+            fig_shared, axes = plt.subplots(3, 1, figsize=(13, 9), sharex=True)
 
             ref_strategies, ref_strategy_names = get_strategies_and_names(per_type_results[shared_types[0]], cores)
             common_strategies = [
@@ -264,12 +272,20 @@ def plot_three_profile_packets_and_alerts(per_type_results, baseline_results, ou
                 print("\n-------- type:", type, "Cores:", cores, " ------------------")
                 metrics_shared = compute_metrics(per_type_results[type], baseline_results, cores, common_strategies)
                 show_x = (idx == len(shared_types) - 1)
-                __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, type_label=type, show_legends=False, show_xticks=show_x)
+                __plot_packets_and_alerts(ax, ax2, x_shared, metrics_shared, common_strategy_names, type_label=type, show_legends=False, show_xticks=show_x, skip_ylabel=True)
+                
+                # Remove individual y-axis labels since we'll add centered ones for the figure
+                ax.set_ylabel('')
+                ax2.set_ylabel('')
+
+            # Add centered y-axis labels for the entire figure with larger font size
+            fig_shared.text(0.01, 0.5, 'Correctly Identified (%)', va='center', rotation='vertical', fontsize=14)
+            fig_shared.text(0.99, 0.5, 'Packets (%)', va='center', rotation='vertical', fontsize=14, ha='right')
 
             fig_shared.legend(handles=__combined_metric_legend_handles(), loc="upper center", bbox_to_anchor=(0.5, 0.98), ncol=3, fontsize=14)
-            fig_shared.subplots_adjust(top=0.92, hspace=1.50)
+            # Keep bottom at default, increase top for legend, add more right margin
             output_path_shared = os.path.join(output_folder, f"profiles_compared_{cores}_cores.png")
-            fig_shared.tight_layout(rect=[0.015, 0, 1, 0.93])
+            fig_shared.tight_layout(rect=[0.02, 0.0, 0.98, 0.90])
             plt.savefig(output_path_shared, dpi=400)
             plt.close(fig_shared)
 
@@ -289,9 +305,9 @@ def plot_single_profile_packets_and_alerts(per_type_results, baseline_results, p
         x = np.arange(len(strategies))
         metrics = compute_metrics(parsed_results, baseline_results, cores, strategies)
     
-        fig_single, ax_single = plt.subplots(figsize=(10, 6))
+        fig_single, ax_single = plt.subplots(figsize=(10, 4))
         ax2_single = ax_single.twinx()
-        __plot_packets_and_alerts(ax_single, ax2_single, x, metrics, strategies_names, type_label=None, show_legends=True, show_xticks=True)
+        __plot_packets_and_alerts(ax_single, ax2_single, x, metrics, strategies_names, type_label=None, show_legends=True, show_xticks=True, fontsize=10)
         
         output_path_single = os.path.join(final_output_folder, f"{profile}_{cores}_cores.png")
         plt.tight_layout()
@@ -458,6 +474,7 @@ def plot_heatmap_sampling(parsed_results, baseline_results, output_folder, sampl
 
 # Line plot comparing different CPU and T configurations
 def plot_asflow_cpu_test(parsed_results, baseline_results, output_folder):
+    plt.rcParams.update({'font.size': 16})
     baseline_signatures = set(baseline_results["unique_signatures"])
     baseline_alerts = set(baseline_results["unique_alerts"])
 
@@ -490,7 +507,7 @@ def plot_asflow_cpu_test(parsed_results, baseline_results, output_folder):
             
         ordered_time_data = dict(sorted(per_time_data.items(), key=lambda item: float(item[0])))
 
-        _, ax = plt.subplots(figsize=(10, 6))
+        _, ax = plt.subplots(figsize=(8, 6))
         x = ordered_time_data[next(iter(ordered_time_data))]["cpus"]
         linestyle_colors = {"alerts": {"color": colors[0], "linestyle": "-"}, 
                                 "signatures": {"color": colors[1], "linestyle": "--"},
@@ -510,7 +527,7 @@ def plot_asflow_cpu_test(parsed_results, baseline_results, output_folder):
         ax.set_ylim(-5, 105)
         ax.set_ylabel("Percentage (%)")
         ax.set_xlabel('$CPU_{I}$')
-        ax.legend(handles=handles, ncol=2, bbox_to_anchor=(1, 0.35), loc="center right")
+        ax.legend(handles=handles, ncol=2, bbox_to_anchor=(1, 0.35), loc="center right", fontsize=14)
         ax.grid(True, alpha=0.4)
         plt.tight_layout()
         final_output_folder = os.path.join(output_folder, cores+"_cores")
@@ -570,7 +587,6 @@ def main():
             plot_asflow_cpu_test(parsed_results, baseline_results, output_type_folder)
         else:
             plot_cpu_usage(parsed_results, output_type_folder, type)
-            # plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "asflow")
             plot_heatmap_sampling(parsed_results, baseline_results, output_type_folder, "spfs")
 
     if not args.plot_cpu:
