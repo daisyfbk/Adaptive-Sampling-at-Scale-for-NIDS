@@ -56,7 +56,7 @@ def main():
         adjusted_througputs = [0]
         adjusted_througputs.extend([(t / local_max_throughput) * args.max_throughput for t in throughputs])
 
-        plt.rcParams.update({'font.size': 14})
+        plt.rcParams.update({'font.size': 16})
 
         # Create the line chart
         plt.figure(figsize=(8, 6))
@@ -68,9 +68,9 @@ def main():
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
         plt.show()
-        plt.savefig(f'{args.output_folder}/{file_name}_throughput_{args.interval}s_interval.eps', dpi=400)
-        plt.savefig(f'{args.output_folder}/{file_name}_throughput_{args.interval}s_interval.png', dpi=400)
-        output_file = f'{file_name}_throughput_{args.interval}s_interval.csv'
+        plt.savefig(f'{args.output_folder}/{file_name}_throughput_{args.interval}s.eps', dpi=400)
+        plt.savefig(f'{args.output_folder}/{file_name}_throughput_{args.interval}s.png', dpi=400)
+        output_file = f'{file_name}_throughput_{args.interval}s.csv'
         with open(output_file, 'w') as f:
             for t, b in per_interval_throughput:
                 f.write(f"{t/args.interval},{b/args.interval}\n")
