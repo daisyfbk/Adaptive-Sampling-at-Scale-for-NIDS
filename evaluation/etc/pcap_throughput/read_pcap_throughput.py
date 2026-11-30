@@ -59,10 +59,10 @@ def main():
         plt.rcParams.update({'font.size': 14})
 
         # Create the line chart
-        plt.figure(figsize=(10, 6))
+        plt.figure(figsize=(8, 6))
         plt.grid(True, alpha=0.4)
         plt.plot(adjusted_time, adjusted_througputs, linewidth=3, color=colors[0])
-        plt.xlabel(f'seconds')
+        plt.xlabel(f'Time (s)')
         plt.xlim([-1, max(adjusted_time)+1])
         plt.ylabel('Gbps')
         plt.grid(True, alpha=0.3)
