@@ -75,6 +75,11 @@ def main():
             for t, b in per_interval_throughput:
                 f.write(f"{t/args.interval},{b/args.interval}\n")
 
+        output_file = f'{file_name}_throughput_gbps.csv'
+        with open(output_file, "w") as f:
+            for t, b in zip(adjusted_time, adjusted_througputs):
+                f.write(f"{t},{b}\n")
+    
 
 if __name__ == "__main__":
     main()

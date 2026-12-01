@@ -2,7 +2,7 @@
 
 ####
 #
-# Script used to evaluate ASFlow agaianst different sampling strategies in different experimental setups
+# Script used to evaluate ASFlow against different sampling strategies and experimental setups
 #
 #### 
 
